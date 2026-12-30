@@ -7,7 +7,15 @@ use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex};
 
 /// Player choices. `aniso`: 1 = original filter.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Choice { /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub smooth: bool, /** The window opens full screen, as the player left it. */ pub full_screen: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods, /** Last version whose news were shown: see `news`. */ pub seen: u32 }
+pub struct Choice { /** Buttons of each action of `SHORTCUTS`; 0: none. */ pub shortcuts: [u16; SHORTCUTS.len()], /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub smooth: bool, /** The window opens full screen, as the player left it. */ pub full_screen: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods, /** Last version whose news were shown: see `news`. */ pub seen: u32 }
+
+/// Everything the player may put on buttons of their choice: names in the settings file, in the order of `menu::shortcut_line`.
+pub const SHORTCUTS: [&str; 41] = ["quick_save", "quick_load", "full_screen", "resolution", "widescreen", "frame_rate", "fps_counter", "fsr", "antialias", "anisotropy", "hd_textures",
+    "shadows", "shadows_on_characters", "shadows_by_characters", "shadows_by_scenery", "shadow_strength", "language", "voices", "font", "volume", "music", "effects", "voices_volume",
+    "detailed", "encounters", "sensor", "enemies", "enemy_hp", "damage", "defense", "ap", "ap_all", "gil",
+    "invincible", "magic", "overdrive", "rare_items", "lightning", "butterflies", "race", "blitzball"];
+/// Loading loses the game in progress: its buttons must be held.
+pub const QUICK_LOAD: usize = 1;
 
 /// Optional aids: they change the game's rules. `encounters` and `speed` in percent.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,9 +32,10 @@ impl Mods {
     pub const SPEEDS: [u16; 7] = [100, 150, 200, 300, 400, 600, 800];
     /// Buttons allowed in `buttons_value`: neither START nor SELECT (menu, exit), nor the arrows (the menu also takes them from the stick).
     pub const ALLOWED: u16 = !(BTN_START | BTN_SELECT | BTN_TOP | BTN_BOTTOM | BTN_LEFT | BTN_RIGHT);
-    pub fn buttons_name(&self) -> String {
+    pub fn buttons_name(&self) -> String { Self::name_of(self.buttons_value) }
+    pub fn name_of(buttons: u16) -> String {
         let names: [(u16, &str); 10] = [(BTN_SQUARE, ui_text::SQUARE), (BTN_TRIANGLE, ui_text::TRIANGLE), (BTN_ROUND, ui_text::CIRCLE), (BTN_CROSS, ui_text::CROSS), (BTN_L1, ui_text::L1), (BTN_R1, ui_text::R1), (BTN_L2, ui_text::L2), (BTN_R2, ui_text::R2), (BTN_L3, ui_text::L3), (BTN_R3, ui_text::R3)];
-        names.iter().filter(|n| self.buttons_value & n.0 != 0).map(|n| n.1).collect::<Vec<_>>().join(" ")
+        names.iter().filter(|n| buttons & n.0 != 0).map(|n| n.1).collect::<Vec<_>>().join(" ")
     }
     pub fn speed_name(&self) -> &'static str {
         match self.speed { 150 => pick(["x1,5", "x1.5", "x1,5", "x1,5", "x1,5"]), 200 => "x2", 300 => "x3", 400 => "x4", 600 => "x6", 800 => "x8", _ => pick(["Non", "Off", "Aus", "No", "No"]) }
@@ -82,6 +91,7 @@ impl Choice {
         for line_value in text_value.lines() {
             let Some((name_value, v)) = line_value.split_once('=') else { continue };
             let Ok(v) = v.trim().parse::<u32>() else { continue };
+            if let Some(k) = name_value.trim().strip_prefix("shortcut_").and_then(|n| SHORTCUTS.iter().position(|s| *s == n)) { c.shortcuts[k] = v as u16 & Mods::ALLOWED; continue; }
             match name_value.trim() {
                 "resolution" => c.lines_value = lines_value(v),
                 "widescreen" => c.wide_value = v != 0,
@@ -137,6 +147,7 @@ impl Choice {
         format!("resolution={}\nfull_screen={}\nwidescreen={}\nantialias={}\nanisotropy={}\nhd_textures={}\nshadows={}\nfsr={}\nfps_counter={}\nmenu_hint={}\ncheck_updates={}\nfont={}\nframe_rate={}\njapanese_voices={}\nlanguage={}\n", self.lines_value, self.full_screen as u8, self.wide_value as u8, self.smooth as u8, self.aniso, self.hd as u8, self.shadows_value as u8, self.fsr as u8, self.fps, self.menu_hint as u8, self.updates as u8, self.font_value, self.smooth_value, self.japanese_value as u8, self.language) + &std::iter::zip(VOLUMES, self.volumes).map(|(n, v)| format!("{n}={v}\n")).collect::<String>()
             + &format!("shadows_on_characters={}\nshadows_by_characters={}\nshadows_by_scenery={}\nshadow_strength={}\n", self.shadow.on_characters as u8, self.shadow.of_characters as u8, self.shadow.of_scenery as u8, self.shadow.force)
             + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_detailed={}\nmod_skip={}\nmod_speed={}\nmod_buttons={}\nmod_damage={}\nmod_defense={}\nmod_ap={}\nmod_enemies={}\nmod_enemy_hp={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.detailed as u8, m.skip_value as u8, m.speed, m.buttons_value, m.damage, m.defense, m.ap, m.enemies, m.enemy_hp)
+            + &std::iter::zip(SHORTCUTS, self.shortcuts).filter(|s| s.1 != 0).map(|(n, b)| format!("shortcut_{n}={b}\n")).collect::<String>()
             + &format!("news_seen={}\ncheat_gil={}\n", self.seen, m.gil) + &std::iter::zip(Mods::CHEATS, m.cheats).map(|(n, v)| format!("{n}={}\n", v as u8)).collect::<String>()
             + &format!("font_subtitles={}\nfont_menus={}\nfont_icons={}\n", self.font_scope[0] as u8, self.font_scope[1] as u8, self.font_scope[2] as u8)
     }
@@ -157,7 +168,7 @@ pub fn languages() -> &'static (Option<Language>, Vec<Language>) {
 /// Choices in force.
 pub fn choice() -> Choice {
     *CHOICE.lock().unwrap().get_or_insert_with(|| {
-        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 };
+        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 };
         let c = { crate::earlier::carry_over(&file_value(), &crate::save_states::folder()); std::fs::read_to_string(file_value()) }.map_or(Choice { seen: crate::news::CURRENT, ..depart }, |t| Choice::read_data(&t, depart));
         apply(&c);
         c
@@ -186,18 +197,43 @@ fn apply(c: &Choice) {
 /// The player has triggered the chosen speed; never at the start.
 static SPEEDS_UP: AtomicBool = AtomicBool::new(false);
 
-/// Follows the speed combination.
+/// What a combination asks for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Fired { Speed, /** Index in `SHORTCUTS`. */ Action(usize), /** The buttons of the quick load are down: they must be held. */ Hold }
+
+/// Two combinations that would get in each other's way: the same one, or one inside the other.
+pub fn collide(a: u16, b: u16) -> bool { a != 0 && b != 0 && (a & b == a || a & b == b) }
+
+/// Follows the combinations chosen by the player.
 #[derive(Default)]
-pub struct Trigger { /** Triggered: its buttons stay hidden from the game until they are released. */ held_value: bool }
+pub struct Trigger { /** Triggered: these buttons stay hidden from the game until they are all released. */ held_value: u16, /** Quick load asked for since. */ since: Option<std::time::Instant> }
 
 impl Trigger {
-    /// One turn: buttons pressed; returns those the game must see, and true if the combination has just been made.
-    pub fn turn(&mut self, buttons: u16, m: &Mods) -> (u16, bool) {
-        if m.speed <= 100 { self.held_value = false; return (buttons, false); }
-        let done_value = !self.held_value && buttons & m.buttons_value == m.buttons_value;
-        self.held_value = done_value || self.held_value && buttons & m.buttons_value != 0;
+    const HELD: std::time::Duration = std::time::Duration::from_millis(1000);
+    /// One turn: buttons pressed; returns those the game must see, and what has just been asked for.
+    pub fn turn(&mut self, buttons: u16, c: &Choice, now: std::time::Instant) -> (u16, Option<Fired>) {
+        if buttons & self.held_value == 0 { self.held_value = 0; }
+        let made = |mask: u16| mask != 0 && buttons & mask == mask;
+        let mut hidden = self.held_value;
+        let mut fired = None;
+        if self.held_value == 0 {
+            let found = if c.mods.speed > 100 && made(c.mods.buttons_value) { Some((c.mods.buttons_value, Fired::Speed)) }
+                else { c.shortcuts.iter().position(|&m| made(m)).map(|k| (c.shortcuts[k], Fired::Action(k))) };
+            match found {
+                Some((mask, Fired::Action(QUICK_LOAD))) => {
+                    hidden = mask;
+                    match self.since {
+                        None => (self.since, fired) = (Some(now), Some(Fired::Hold)),
+                        Some(t) if now.duration_since(t) >= Self::HELD => (self.held_value, self.since, fired) = (mask, None, Some(Fired::Action(QUICK_LOAD))),
+                        Some(_) => {}
+                    }
+                }
+                Some((mask, f)) => (self.held_value, hidden, self.since, fired) = (mask, mask, None, Some(f)),
+                None => self.since = None,
+            }
+        }
         // A single button also keeps its role in the game.
-        (if self.held_value && m.buttons_value.count_ones() > 1 { buttons & !m.buttons_value } else { buttons }, done_value)
+        (if hidden.count_ones() > 1 { buttons & !hidden } else { buttons }, fired)
     }
 }
 
@@ -329,8 +365,8 @@ mod tests {
 
     #[test]
     fn choice_guards_and_reread() {
-        let d = Choice { lines_value: 416, wide_value: false, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 };
-        let c = Choice { lines_value: 1080, wide_value: true, smooth: true, full_screen: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, enemy_hp: 500, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3, gil: 300, cheats: [true, false, true, false, false, true, true, true] }, seen: 10303 };
+        let d = Choice { lines_value: 416, wide_value: false, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 };
+        let c = Choice { lines_value: 1080, wide_value: true, smooth: true, full_screen: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], shortcuts: [0; SHORTCUTS.len()], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, enemy_hp: 500, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3, gil: 300, cheats: [true, false, true, false, false, true, true, true] }, seen: 10303 };
         assert_eq!(Choice::read_data(&c.text_value(), d), c);
         // Damaged file: bounds respected, the rest ignored.
         assert_eq!(Choice::read_data("resolution=99999\nanisotropy=5\nwidescreen=oui\n???", d), Choice { lines_value: 2160, aniso: 4, ..d });
@@ -396,18 +432,41 @@ mod tests {
         assert_eq!([9010, 9020].map(|t| k.turn(0, at(t))), [(0, false); 2]);
     }
 
+    fn plain() -> Choice { Choice { lines_value: 416, wide_value: false, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 } }
+
     #[test]
     fn combination_speed() {
         crate::ui_text::FORCED.set(Some(Language::English));
-        let m = Mods { speed: 200, ..Mods::NONE };
-        assert_eq!(m.buttons_name(), "\u{e003} \u{e008}");
+        let now = std::time::Instant::now();
+        let base = Choice { shortcuts: [0; SHORTCUTS.len()], mods: Mods { speed: 200, ..Mods::NONE }, ..Choice::read_data("", plain()) };
+        assert_eq!(base.mods.buttons_name(), "\u{e003} \u{e008}");
+        let (none, speed) = (None, Some(Fired::Speed));
         let mut d = Trigger::default();
         // Square, then R2: only once while held; releasing R2 first does not give Square back to the game.
-        let next_here = [BTN_SQUARE, BTN_SQUARE | BTN_R2 | BTN_L1, BTN_SQUARE | BTN_R2, BTN_SQUARE, 0, BTN_SQUARE | BTN_R2].map(|b| d.turn(b, &m));
-        assert_eq!(next_here, [(BTN_SQUARE, false), (BTN_L1, true), (0, false), (0, false), (0, false), (0, true)]);
+        let next_here = [BTN_SQUARE, BTN_SQUARE | BTN_R2 | BTN_L1, BTN_SQUARE | BTN_R2, BTN_SQUARE, 0, BTN_SQUARE | BTN_R2].map(|b| d.turn(b, &base, now));
+        assert_eq!(next_here, [(BTN_SQUARE, none), (BTN_L1, speed), (0, none), (0, none), (0, none), (0, speed)]);
         // Option off: nothing; single button: the game always sees it.
-        assert_eq!(d.turn(BTN_SQUARE | BTN_R2, &Mods::NONE), (BTN_SQUARE | BTN_R2, false));
-        let only = Mods { buttons_value: BTN_L3, ..m };
-        assert_eq!([BTN_L3, BTN_L3, 0, BTN_L3].map(|b| d.turn(b, &only)), [(BTN_L3, true), (BTN_L3, false), (0, false), (BTN_L3, true)]);
+        let mut d = Trigger::default();
+        assert_eq!(d.turn(BTN_SQUARE | BTN_R2, &Choice { mods: Mods::NONE, ..base }, now), (BTN_SQUARE | BTN_R2, none));
+        let only = Choice { mods: Mods { buttons_value: BTN_L3, ..base.mods }, ..base };
+        assert_eq!([BTN_L3, BTN_L3, 0, BTN_L3].map(|b| d.turn(b, &only, now)), [(BTN_L3, speed), (BTN_L3, none), (0, none), (BTN_L3, speed)]);
+    }
+
+    #[test]
+    fn shortcuts_of_the_player() {
+        let now = std::time::Instant::now();
+        let fsr = SHORTCUTS.iter().position(|n| *n == "fsr").unwrap();
+        // Kept in the settings file, without the buttons that are not allowed.
+        let c = Choice::read_data(&format!("shortcut_fsr={}\nshortcut_quick_load={}\nshortcut_unknown=3\n", BTN_L1 | BTN_R3 | BTN_START, BTN_L2 | BTN_R2), plain());
+        assert_eq!((c.shortcuts[fsr], c.shortcuts[QUICK_LOAD]), (BTN_L1 | BTN_R3, BTN_L2 | BTN_R2));
+        assert_eq!(Choice::read_data(&c.text_value(), plain()).shortcuts, c.shortcuts);
+        let mut d = Trigger::default();
+        assert_eq!([BTN_L1, BTN_L1 | BTN_R3, BTN_L1 | BTN_R3, 0].map(|b| d.turn(b, &c, now)), [(BTN_L1, None), (0, Some(Fired::Action(fsr))), (0, None), (0, None)]);
+        // Loading: held for one second; released too soon, nothing happens.
+        let at = |ms: u64| now + std::time::Duration::from_millis(ms);
+        let both = BTN_L2 | BTN_R2;
+        assert_eq!([(both, 0), (both, 900), (0, 950), (both, 1000), (both, 1900), (both, 2010), (both, 9000)].map(|(b, t)| d.turn(b, &c, at(t)).1),
+            [Some(Fired::Hold), None, None, Some(Fired::Hold), None, Some(Fired::Action(QUICK_LOAD)), None]);
+        assert!(collide(BTN_L1, BTN_L1 | BTN_R3) && collide(both, both) && !collide(BTN_L1 | BTN_R1, BTN_L1 | BTN_R3) && !collide(0, both));
     }
 }

@@ -239,6 +239,10 @@ fn pack(o: &Options) -> Result<()> {
     copy_sources(&o.repo, &source)?;
     let quick = content.join(payload::QUICK);
     for target in [Target::Windows, Target::Linux, Target::Handheld, Target::Android, Target::Mac] {
+        // A game for a Mac is only made on a Mac.
+        if target == Target::Mac && !o.host.starts_with("macos") {
+            continue;
+        }
         let folder = quick.join("engines").join(target.name());
         fs::create_dir_all(&folder)?;
         let engine = o.engines.join(target.name()).join(target.program());

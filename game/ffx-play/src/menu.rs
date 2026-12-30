@@ -1,9 +1,9 @@
 //! Player menu (SELECT held, or F2): tabs on the left, lines on the right. The game is stopped while it is open; the engine redraws the same
 //! scene behind it at each change.
-use crate::{captures, import_saves, menu_help, news, save_states, self_update, launcher::font, settings::{self, choice, corners, rule, size_value, Mods, FRAME_RATES, RESOLUTIONS}, ui_text::{self, pick}};
+use crate::{captures, import_saves, menu_help, news, save_states, self_update, launcher::font, settings::{self, choice, collide, corners, rule, size_value, Choice, Mods, QUICK_LOAD, SHORTCUTS, FRAME_RATES, RESOLUTIONS}, ui_text::{self, pick}};
 use ffx_assets::voices;
 use ffx_engine::{map::Image, sharp_font::{self, NAMES}};
-use ps2_rt::frontend::{BTN_BOTTOM, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_R1, BTN_ROUND, BTN_SELECT, BTN_START};
+use ps2_rt::frontend::{BTN_BOTTOM, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_R1, BTN_ROUND, BTN_SELECT, BTN_SQUARE, BTN_START};
 use std::path::PathBuf;
 
 const L: usize = 960;
@@ -88,8 +88,25 @@ enum Line {
     Captures,
     /// Page of the help.
     Topic(usize),
+    /// Page of the shortcuts; there: an action that has buttons, the line that adds one, an action to choose.
+    Shortcuts, Shortcut(usize), AddShortcut, Action(usize),
     /// Reminder: nothing to change.
     Help(&'static str, &'static str),
+}
+
+/// The page of the shortcuts: those that exist, or the choice of an action.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ShortcutPage { List, Choose }
+
+/// Line of the menu that the shortcut number `k` works.
+fn shortcut_line(k: usize) -> Line {
+    use Line::*;
+    match k {
+        0 => FastSave, 1 => ChargeFast, 2 => FullScreen, 3 => Resolution, 4 => Format, 5 => Smooth, 6 => Fps, 7 => Fsr, 8 => Outlines, 9 => Textures, 10 => Pack,
+        11 => Shadows, 12 => ShadowsOnCharacters, 13 => ShadowsCharacters, 14 => ShadowsScenery, 15 => ShadowsForce, 16 => TextLanguage, 17 => LanguageValue, 18 => FontValue,
+        19..=22 => Volume(k - 19), 23 => DetailedModels, 24 => Encounters, 25 => Sensor, 26 => Enemies, 27 => EnemyHp, 28 => Damage, 29 => Defense, 30 => Ap, 31 => ApAll, 32 => Gil,
+        _ => Cheat(k - 33),
+    }
 }
 
 /// What Cross does on a save.
@@ -223,6 +240,11 @@ pub struct Menu {
     pub measurement: String,
     /// Combination being entered: true as soon as everything has been released, buttons seen since.
     entry_value: Option<(bool, u16)>,
+    /// Shortcut whose buttons are being entered; `None`: those of the speed.
+    entry_for: Option<usize>,
+    /// The buttons just entered are already used: by what.
+    refused: Option<&'static str>,
+    shortcuts: Option<ShortcutPage>,
     states: Vec<save_states::State>, pcsx2: Vec<PathBuf>,
     preview: Option<(Line, Option<save_states::Thumbnail>)>,
 }
@@ -230,7 +252,7 @@ pub struct Menu {
 impl Menu {
     /// `window`: full screen makes sense (computer). `before_value`: buttons already pressed, to ignore until their release.
     pub fn new_value(window: bool, before_value: u16, title: bool) -> Menu {
-        Menu { window, title, tab_value: 0, here_value: Some(0), open: None, page: None, captures: None, news: None, device: menu_help::Device::here(window), first_data: 0, before_value, held_value: 0, action: 0, confirm: false, entry_value: None, measurement: String::new(), states: save_states::list_value(), pcsx2: save_states::pcsx2_list(), preview: None }
+        Menu { window, title, tab_value: 0, here_value: Some(0), open: None, page: None, captures: None, news: None, device: menu_help::Device::here(window), first_data: 0, before_value, held_value: 0, action: 0, confirm: false, entry_for: None, refused: None, shortcuts: None, entry_value: None, measurement: String::new(), states: save_states::list_value(), pcsx2: save_states::pcsx2_list(), preview: None }
     }
 
     fn tabs(&self) -> Vec<(Tab, &'static str)> {
@@ -243,6 +265,14 @@ impl Menu {
     }
 
     fn lines_value(&self) -> Vec<Line> {
+        // An action keeps its line while its buttons are being entered.
+        let bound = |k: usize| choice().shortcuts[k] != 0 || self.entry_value.is_some() && self.entry_for == Some(k);
+        let all = 0..SHORTCUTS.len();
+        match self.shortcuts {
+            Some(ShortcutPage::List) => return all.filter(|&k| bound(k)).map(Line::Shortcut).chain([Line::AddShortcut]).collect(),
+            Some(ShortcutPage::Choose) => return all.filter(|&k| !bound(k) && (self.window || shortcut_line(k) != Line::FullScreen)).map(Line::Action).collect(),
+            None => {}
+        }
         self.closed_lines().into_iter().flat_map(|l| match l {
             Line::Family(g) if self.open == Some(g) => std::iter::once(l).chain(g.lines()).collect(),
             l => vec![l],
@@ -255,7 +285,7 @@ impl Menu {
         match self.tabs()[self.tab_value].0 {
             Tab::Part => {
                 let mut l = if self.title { vec![ChargeFast, Resume] } else { vec![Resume, FastSave, ChargeFast] };
-                l.push(Quit);
+                l.extend([Shortcuts, Quit]);
                 l
             }
             Tab::States if self.title && self.states.len() + self.pcsx2.len() > 0 => self.states.iter().map(|e| State(e.k)).chain(self.pcsx2.iter().cloned().map(Pcsx2)).collect(),
@@ -288,7 +318,7 @@ impl Menu {
     fn change_tab(&mut self, step: usize) -> NextValue {
         let n = self.tabs().len();
         self.tab_value = (self.tab_value + step) % n;
-        (self.first_data, self.confirm, self.action, self.open, self.page, self.captures) = (0, false, 0, None, None, None);
+        (self.first_data, self.confirm, self.action, self.open, self.page, self.captures, self.shortcuts, self.refused) = (0, false, 0, None, None, None, None, None);
         if self.here_value.is_some() { self.here_value = Some(0); }
         NextValue::Redraw
     }
@@ -304,13 +334,21 @@ impl Menu {
         if self.news.is_some() { return if press_value(BTN_CROSS | BTN_ROUND | BTN_START | BTN_SELECT) { NextValue::Close } else { NextValue::NothingValue }; }
         let n = self.tabs().len();
         if let Some((ready, seen_value)) = self.entry_value {
-            if press_value(BTN_SELECT | BTN_START) { self.entry_value = None; return NextValue::Redraw; }
+            if press_value(BTN_SELECT | BTN_START) { self.entry_value = None; self.stay_in_list(); return NextValue::Redraw; }
             let seen_value = if ready { seen_value | buttons & Mods::ALLOWED } else { 0 };
             self.entry_value = Some((ready || buttons == 0, seen_value));
             if buttons != 0 || seen_value == 0 { return NextValue::NothingValue; }
             self.entry_value = None;
             let mut c = choice();
-            c.mods.buttons_value = seen_value;
+            let mut others: Vec<(u16, String)> = (0..SHORTCUTS.len()).filter(|&k| Some(k) != self.entry_for).map(|k| (c.shortcuts[k], self.action_name(k))).collect();
+            if self.entry_for.is_some() { others.push((c.mods.buttons_value, self.texts(&Line::Speed, false).0)); }
+            if let Some((_, name)) = others.into_iter().find(|o| collide(o.0, seen_value)) {
+                let taken = pick(["Trop proche des boutons de : {n}. Choisissez-en d'autres.", "Too close to the buttons of: {n}. Pick others.", "Zu ähnlich den Tasten von: {n}. Andere wählen.", "Troppo simile ai tasti di: {n}. Scegline altri.", "Muy parecido a los botones de: {n}. Elige otros."]);
+                self.refused = Some(taken.replace("{n}", &name).leak());
+                self.stay_in_list();
+                return NextValue::Redraw;
+            }
+            match self.entry_for { Some(k) => c.shortcuts[k] = seen_value, None => c.mods.buttons_value = seen_value }
             rule(c);
             return NextValue::Redraw;
         }
@@ -339,6 +377,21 @@ impl Menu {
             (self.here_value, self.page) = (page.or(Some(here_value)), page);
             return NextValue::Redraw;
         }
+        if new_data != 0 { self.refused = None; }
+        if self.shortcuts.is_some() && press_value(BTN_ROUND | BTN_LEFT) {
+            let list = self.shortcuts == Some(ShortcutPage::Choose);
+            self.show_shortcuts(list.then_some(ShortcutPage::List), if list { Line::AddShortcut } else { Line::Shortcuts });
+            return NextValue::Redraw;
+        }
+        if press_value(BTN_SQUARE) {
+            if let Some(Line::Shortcut(k)) = self.lines_value().get(here_value) {
+                let mut c = choice();
+                c.shortcuts[*k] = 0;
+                rule(c);
+                self.stay_in_list();
+                return NextValue::Redraw;
+            }
+        }
         if press_value(BTN_ROUND) {
             // Back: the question, then the open family, then the tabs.
             if !std::mem::take(&mut self.confirm) && !self.fold() { self.here_value = None; }
@@ -353,10 +406,54 @@ impl Menu {
         }
         let (valid, right_value, left_value) = (press_value(BTN_CROSS), press_value(BTN_RIGHT | BTN_CROSS), press_value(BTN_LEFT));
         if !right_value && !left_value { return NextValue::NothingValue; }
-        // One notch to the right or left, looping.
-        let notch = |i: usize, n: usize| if right_value { (i + 1) % n } else { (i + n - 1) % n };
         let mut c = choice();
+        if self.change(&lines_value[here_value], &mut c, right_value) { rule(c); return NextValue::Redraw; }
+        let notch = |i: usize, n: usize| if right_value { (i + 1) % n } else { (i + n - 1) % n };
         match &lines_value[here_value] {
+            Line::Shortcuts if right_value => { self.show_shortcuts(Some(ShortcutPage::List), Line::AddShortcut); self.here_value = Some(0); self.first_data = 0; return NextValue::Redraw; }
+            Line::AddShortcut => { self.show_shortcuts(Some(ShortcutPage::Choose), Line::Action(0)); return NextValue::Redraw; }
+            Line::Action(k) | Line::Shortcut(k) => {
+                (self.entry_for, self.entry_value) = (Some(*k), Some((false, 0)));
+                self.show_shortcuts(Some(ShortcutPage::List), Line::Shortcut(*k));
+                return NextValue::Redraw;
+            }
+            Line::FullScreen => return NextValue::FullScreen,
+            Line::Family(g) if self.open == Some(*g) => { self.fold(); return NextValue::Redraw; }
+            Line::Family(g) if right_value => { self.unfold(*g); return NextValue::Redraw; }
+            Line::State(_) if !valid => { (self.action, self.confirm) = (notch(self.action, actions().len()), false); return NextValue::Redraw; }
+            // To the left of a line without a value: back to the tabs.
+            _ if left_value => { (self.here_value, self.confirm) = (None, false); return NextValue::Redraw; }
+            Line::Captures => { self.captures = Some(captures::View::new(&c, VISIBLE)); return NextValue::Redraw; }
+            Line::Topic(k) => { self.page = Some(*k); return NextValue::Redraw; }
+            Line::ImportSave => { if valid { import_saves::run(); } return NextValue::Redraw; }
+            _ if !valid => return NextValue::NothingValue,
+            Line::Buttons => { (self.entry_for, self.entry_value) = (None, Some((false, 0))); return NextValue::Redraw; }
+            Line::Measurement => return NextValue::Measurement,
+            Line::Resume => return NextValue::Close,
+            Line::Quit => return self.confirmed(NextValue::QuitValue),
+            Line::Update => match self_update::state() {
+                self_update::State::Downloading(_) => return NextValue::NothingValue,
+                self_update::State::Ready => return self.confirmed(NextValue::Install),
+                _ => { if self.confirmed(NextValue::Close) == NextValue::Close { self_update::download(); } return NextValue::Redraw; }
+            },
+            Line::FastSave | Line::NewState => return NextValue::Record(save_states::new_value()),
+            Line::ChargeFast => return match self.states.first().map(|e| e.k) { Some(k) => self.load(save_states::file_value(k)), None => NextValue::NothingValue },
+            Line::State(k) => {
+                if self.action == 0 { return self.load(save_states::file_value(*k)); }
+                let s = self.confirmed(match self.action { 1 => NextValue::Record(*k), _ => NextValue::NothingValue });
+                if s == NextValue::NothingValue { self.delete_value(*k); return NextValue::Redraw; }
+                return s;
+            }
+            Line::Pcsx2(p) => return self.load(p.clone()),
+            _ => return NextValue::NothingValue,
+        }
+    }
+
+    /// The next (or previous) value of a setting; false if this line is not one.
+    fn change(&self, l: &Line, c: &mut Choice, right: bool) -> bool {
+        // One notch to the right or left, looping.
+        let notch = |i: usize, n: usize| if right { (i + 1) % n } else { (i + n - 1) % n };
+        match l {
             Line::Resolution => {
                 // Console: its screen is 720 lines high, more would not be visible.
                 let n = if self.window { RESOLUTIONS.len() } else { 3 };
@@ -378,17 +475,17 @@ impl Menu {
             Line::MenuHint => c.menu_hint = !c.menu_hint,
             Line::Updates => c.updates = !c.updates,
             Line::Fps => c.fps = notch(c.fps as usize, corners().len()) as u8,
-            Line::Volume(i) => c.volumes[*i] = if left_value { c.volumes[*i].saturating_sub(10) } else { (c.volumes[*i] + 10).min(100) },
+            Line::Volume(i) => c.volumes[*i] = if right { (c.volumes[*i] + 10).min(100) } else { c.volumes[*i].saturating_sub(10) },
             Line::TextLanguage => {
                 let (disc, packs) = crate::settings::languages();
-                if packs.is_empty() { return NextValue::Redraw; }
+                if packs.is_empty() { return true; }
                 // 0 (the disc), then each pack found.
                 let ids: Vec<u8> = std::iter::once(0).chain(packs.iter().map(|l| l.id())).collect();
                 let n = ids.len();
                 let i = ids.iter().position(|&v| v == c.language && Some(v) != disc.map(|d| d.id())).unwrap_or(0);
-                c.language = ids[(i + if left_value { n - 1 } else { 1 }) % n];
+                c.language = ids[(i + if right { 1 } else { n - 1 }) % n];
             }
-            Line::LanguageValue if !voices::available() => return NextValue::Redraw,
+            Line::LanguageValue if !voices::available() => return true,
             Line::LanguageValue => c.japanese_value = !c.japanese_value,
             Line::Encounters => c.mods.encounters = Mods::ENCOUNTERS[notch(Mods::ENCOUNTERS.iter().position(|&n| n == c.mods.encounters).unwrap_or(0), Mods::ENCOUNTERS.len())],
             Line::DetailedModels => c.mods.detailed = !c.mods.detailed,
@@ -403,38 +500,65 @@ impl Menu {
             Line::EnemyHp => c.mods.enemy_hp = next_in(&Mods::ENEMY_HP, c.mods.enemy_hp, &notch),
             Line::Skip => c.mods.skip_value = !c.mods.skip_value,
             Line::Speed => c.mods.speed = Mods::SPEEDS[notch(Mods::SPEEDS.iter().position(|&n| n == c.mods.speed).unwrap_or(0), Mods::SPEEDS.len())],
-            Line::FullScreen => return NextValue::FullScreen,
-            Line::Family(g) if self.open == Some(*g) => { self.fold(); return NextValue::Redraw; }
-            Line::Family(g) if right_value => { self.unfold(*g); return NextValue::Redraw; }
-            Line::State(_) if !valid => { (self.action, self.confirm) = (notch(self.action, actions().len()), false); return NextValue::Redraw; }
-            // To the left of a line without a value: back to the tabs.
-            _ if left_value => { (self.here_value, self.confirm) = (None, false); return NextValue::Redraw; }
-            Line::Captures => { self.captures = Some(captures::View::new(&c, VISIBLE)); return NextValue::Redraw; }
-            Line::Topic(k) => { self.page = Some(*k); return NextValue::Redraw; }
-            Line::ImportSave => { if valid { import_saves::run(); } return NextValue::Redraw; }
-            _ if !valid => return NextValue::NothingValue,
-            Line::Buttons => { self.entry_value = Some((false, 0)); return NextValue::Redraw; }
-            Line::Measurement => return NextValue::Measurement,
-            Line::Resume => return NextValue::Close,
-            Line::Quit => return self.confirmed(NextValue::QuitValue),
-            Line::Update => match self_update::state() {
-                self_update::State::Downloading(_) => return NextValue::NothingValue,
-                self_update::State::Ready => return self.confirmed(NextValue::Install),
-                _ => { if self.confirmed(NextValue::Close) == NextValue::Close { self_update::download(); } return NextValue::Redraw; }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Name of an action where nothing around it says what it belongs to.
+    fn action_name(&self, k: usize) -> String {
+        let line = shortcut_line(k);
+        let name = self.texts(&line, false).0;
+        let shadows = pick(["Ombres", "Shadows", "Schatten", "Ombre", "Sombras"]);
+        match line {
+            Line::Shadows => pick(["Ombres réalistes", "Realistic shadows", "Echte Schatten", "Ombre realistiche", "Sombras realistas"]).into(),
+            Line::ChargeFast => pick(["Chargement rapide", "Quick load", "Schnellladen", "Caricamento rapido", "Carga rápida"]).into(),
+            Line::ShadowsOnCharacters => pick(["Ombres sur les héros", "Shadows on characters", "Schatten auf Figuren", "Ombre sui personaggi", "Sombras en personajes"]).into(),
+            Line::ShadowsForce => format!("{shadows} : {}", name.to_lowercase()),
+            Line::Volume(_) => format!("Volume : {}", name.to_lowercase()),
+            _ => name,
+        }
+    }
+
+    /// Does what the buttons of the shortcut `k` ask for, without opening the menu; the sentence tells the player.
+    pub fn shortcut(&mut self, k: usize, full_screen: bool) -> (NextValue, Option<String>) {
+        let line = shortcut_line(k);
+        match line {
+            // Nothing to save yet.
+            Line::FastSave => return (if self.title { NextValue::NothingValue } else { NextValue::Record(save_states::new_value()) }, None),
+            Line::ChargeFast => return match self.states.first() {
+                Some(e) => (NextValue::Charge(save_states::file_value(e.k)), None),
+                None => (NextValue::NothingValue, Some(pick(["Aucune sauvegarde rapide", "No quick save yet", "Kein Schnellspeicherstand", "Nessun salvataggio rapido", "Ningún guardado rápido"]).into())),
             },
-            Line::FastSave | Line::NewState => return NextValue::Record(save_states::new_value()),
-            Line::ChargeFast => return match self.states.first().map(|e| e.k) { Some(k) => self.load(save_states::file_value(k)), None => NextValue::NothingValue },
-            Line::State(k) => {
-                if self.action == 0 { return self.load(save_states::file_value(*k)); }
-                let s = self.confirmed(match self.action { 1 => NextValue::Record(*k), _ => NextValue::NothingValue });
-                if s == NextValue::NothingValue { self.delete_value(*k); return NextValue::Redraw; }
-                return s;
-            }
-            Line::Pcsx2(p) => return self.load(p.clone()),
-            Line::Help(..) | Line::Family(_) => return NextValue::NothingValue,
+            Line::FullScreen => return (NextValue::FullScreen, None),
+            _ => {}
+        }
+        let mut c = choice();
+        // The arrows stop at the loudest; a button has to come back.
+        match line {
+            Line::Volume(i) if c.volumes[i] >= 100 => c.volumes[i] = 0,
+            // None, or those of the game: what a button is for.
+            Line::Encounters => c.mods.encounters = if c.mods.encounters == 0 { Mods::NONE.encounters } else { 0 },
+            _ => { self.change(&line, &mut c, true); }
         }
         rule(c);
-        NextValue::Redraw
+        (NextValue::NothingValue, Some(format!("{} : {}", self.action_name(k), self.texts(&line, full_screen).1)))
+    }
+
+    /// Goes to a page of the shortcuts (`None`: back to the tab), on this line.
+    fn show_shortcuts(&mut self, page: Option<ShortcutPage>, on: Line) {
+        self.shortcuts = page;
+        let lines = self.lines_value();
+        let here = lines.iter().position(|l| *l == on).unwrap_or(0);
+        self.here_value = Some(here);
+        self.first_data = (here + 1).saturating_sub(VISIBLE);
+    }
+
+    /// The list has become shorter: the choice stays inside it.
+    fn stay_in_list(&mut self) {
+        let n = self.lines_value().len();
+        self.here_value = self.here_value.map(|i| i.min(n - 1));
+        self.first_data = self.first_data.min(n.saturating_sub(VISIBLE));
     }
 
     /// Opens a family and closes the other one; as many of its lines as possible come on screen.
@@ -649,10 +773,20 @@ impl Menu {
                 pick(["Maintenir \u{e001} une seconde : écran noir jusqu'à la suite du jeu.", "Hold \u{e001} for one second: black screen until play resumes.", "\u{e001} 1 s halten: schwarzes Bild bis zum Weiterspielen.", "Tieni \u{e001} 1 s: schermo nero fino al gioco.", "Mantén \u{e001} 1 s: pantalla negra hasta seguir jugando."]), true),
             Line::Speed => (pick(["Accélérer le jeu", "Speed up the game", "Spiel beschleunigen", "Accelera il gioco", "Acelerar el juego"]), c.mods.speed_name().into(),
                 pick(["Se déclenche en jeu avec la combinaison ci-dessous.", "Toggled in game with the button combo below.", "Im Spiel mit der Tastenkombination unten.", "Si attiva in gioco con la combinazione qui sotto.", "Se activa jugando con la combinación de abajo."]), true),
+            Line::Shortcuts => (pick(["Raccourcis", "Shortcuts", "Tastenkürzel", "Scorciatoie", "Atajos"]), format!("{}  \u{25b8}", match c.shortcuts.iter().filter(|b| **b != 0).count() { 0 => String::new(), n => n.to_string() }).trim_start().into(),
+                pick(["Vos propres boutons pour l'action de votre choix.", "Your own buttons for the action of your choice.", "Eigene Tasten für die Aktion deiner Wahl.", "I tuoi tasti per l'azione che vuoi.", "Tus propios botones para la acción que quieras."]), false),
+            Line::AddShortcut => (pick(["Ajouter un raccourci", "Add a shortcut", "Tastenkürzel hinzufügen", "Aggiungi una scorciatoia", "Añadir un atajo"]), "+".into(),
+                self.refused.unwrap_or(pick(["Choisissez d'abord l'action, puis les boutons.", "First choose the action, then the buttons.", "Erst die Aktion wählen, dann die Tasten.", "Prima scegli l'azione, poi i tasti.", "Primero elige la acción, luego los botones."])), false),
+            Line::Action(k) => return (self.action_name(*k), String::new(), self.texts(&shortcut_line(*k), full_screen).2, false),
+            Line::Shortcut(k) if self.entry_value.is_some() && self.entry_for == Some(*k) => return (self.action_name(*k), pick(["Appuyez maintenant…", "Press now…", "Jetzt drücken…", "Premi ora…", "Pulsa ahora…"]).into(),
+                pick(["Un ou plusieurs boutons ensemble, puis relâchez. \u{e00b} : annuler.", "One or more buttons together, then release. \u{e00b}: cancel.", "Tasten gemeinsam drücken, loslassen. \u{e00b}: Abbruch.", "Uno o più tasti insieme, poi rilascia. \u{e00b}: annulla.", "Uno o varios botones y suelta. \u{e00b}: cancelar."]), false),
+            Line::Shortcut(k) => return (self.action_name(*k), Mods::name_of(c.shortcuts[*k]), self.refused.unwrap_or(if *k == QUICK_LOAD {
+                pick(["Gardez ces boutons appuyés une seconde.", "Hold these buttons for one second.", "Diese Tasten eine Sekunde halten.", "Tieni premuti questi tasti per un secondo.", "Mantén estos botones un segundo."])
+            } else { self.texts(&shortcut_line(*k), full_screen).2 }), false),
             Line::Buttons if self.entry_value.is_some() => (combination, pick(["Appuyez maintenant…", "Press now…", "Jetzt drücken…", "Premi ora…", "Pulsa ahora…"]).into(),
                 pick(["Un ou plusieurs boutons ensemble, puis relâchez. \u{e00b} : annuler.", "One or more buttons together, then release. \u{e00b}: cancel.", "Tasten gemeinsam drücken, loslassen. \u{e00b}: Abbruch.", "Uno o più tasti insieme, poi rilascia. \u{e00b}: annulla.", "Uno o varios botones y suelta. \u{e00b}: cancelar."]), false),
             Line::Buttons => (combination, c.mods.buttons_name(),
-                pick(["Active ou coupe l'accélération. \u{e001} : choisir d'autres boutons.", "Turns speed-up on or off. \u{e001}: pick other buttons.", "Tempo an/aus. \u{e001}: andere Tasten wählen.", "Attiva o ferma l'accelerazione. \u{e001}: altri tasti.", "Activa o quita la aceleración. \u{e001}: otros botones."]), false),
+                self.refused.unwrap_or(pick(["Active ou coupe l'accélération. \u{e001} : choisir d'autres boutons.", "Turns speed-up on or off. \u{e001}: pick other buttons.", "Tempo an/aus. \u{e001}: andere Tasten wählen.", "Attiva o ferma l'accelerazione. \u{e001}: altri tasti.", "Activa o quita la aceleración. \u{e001}: otros botones."])), false),
             Line::ImportSave => (pick(["Importer une sauvegarde", "Import a save", "Spielstand importieren", "Importa un salvataggio", "Importar una partida"]), "\u{25b8}".into(),
                 import_saves::about(), false),
             Line::Captures => (captures::title(), format!("{}  \u{25b8}", captures::summary()), captures::about(), false),
@@ -675,7 +809,7 @@ impl Menu {
         // Without a pad: the keys, instead of the buttons of the pad.
         if self.device == menu_help::Device::Keyboard {
             hints.retain(|h| h.0 != SHOULDERS);
-            for h in &mut hints { h.0 = match h.0 { ui_text::CROSS => "X", ui_text::CIRCLE => "C", b => b }; }
+            for h in &mut hints { h.0 = match h.0 { ui_text::CROSS => "X", ui_text::CIRCLE => "C", /* Same key, by layout. */ ui_text::SQUARE => "Z/W", b => b }; }
         }
         hints
     }
@@ -687,6 +821,12 @@ impl Menu {
             let back = (ui_text::CIRCLE, pick(["retour", "back", "zurück", "indietro", "atrás"]));
             return if v.in_place() { vec![(ui_text::UP_DOWN, pick(["choisir", "select", "wählen", "scegli", "elegir"])), (PLACES_KEYS, pick(["autre lieu", "other place", "anderer Ort", "altro luogo", "otro lugar"])), back] }
                 else { vec![(ui_text::UP_DOWN, pick(["choisir", "select", "wählen", "scegli", "elegir"])), (ui_text::CROSS, pick(["voir", "see", "ansehen", "vedi", "ver"])), back] };
+        }
+        let back = pick(["retour", "back", "zurück", "indietro", "atrás"]);
+        match self.shortcuts {
+            Some(ShortcutPage::List) => return vec![(ui_text::CROSS, pick(["choisir", "choose", "wählen", "scegli", "elegir"])), (ui_text::SQUARE, pick(["supprimer", "remove", "löschen", "elimina", "quitar"])), (ui_text::CIRCLE, back)],
+            Some(ShortcutPage::Choose) => return vec![(ui_text::UP_DOWN, pick(["choisir", "select", "wählen", "scegli", "elegir"])), (ui_text::CROSS, ok), (ui_text::CIRCLE, back)],
+            None => {}
         }
         if self.page.is_some() {
             return vec![(ui_text::UP_DOWN, pick(["autre page", "other page", "andere Seite", "altra pagina", "otra página"])), (ui_text::CIRCLE, pick(["retour", "back", "zurück", "indietro", "atrás"])), (SHOULDERS, tab)];
@@ -738,8 +878,9 @@ impl Menu {
             text_value(&mut b, x0 + 62, y + 30, name_value, if here { WHITE } else { PALE }, 22.0, here);
         }
         let (left_value, right_value) = (x0 + COLUMN + 20, x0 + l - 24);
+        let shortcuts_title = pick(["Raccourcis", "Shortcuts", "Tastenkürzel", "Scorciatoie", "Atajos"]);
         let page = self.page.and_then(|k| menu_help::topics(self.device).into_iter().nth(k));
-        text_value(&mut b, left_value + 12, y0 + 54, self.captures.as_ref().map(|v| v.title()).unwrap_or(page.as_ref().map_or(self.tabs()[self.tab_value].1, |p| p.name)), WHITE, 28.0, true);
+        text_value(&mut b, left_value + 12, y0 + 54, self.captures.as_ref().map(|v| v.title()).unwrap_or(page.as_ref().map_or(match self.shortcuts { Some(ShortcutPage::List) => shortcuts_title, Some(ShortcutPage::Choose) => pick(["Quelle action ?", "Which action?", "Welche Aktion?", "Quale azione?", "¿Qué acción?"]), None => self.tabs()[self.tab_value].1 }, |p| p.name)), WHITE, 28.0, true);
         font::fill_rect(&mut b, L, H, left_value + 12, y0 + 72, right_value - left_value - 24, 1, [48, 66, 104, 255]);
         if let Some(p) = &page {
             for (x, y, t, heading) in lay_out(p, right_value - left_value - 24) {
@@ -838,6 +979,56 @@ mod tests {
     use super::*;
     use ffx_assets::language_pack::Language;
 
+    /// The player picks an action, then its buttons; the same buttons cannot serve twice; Square removes.
+    #[test]
+    fn shortcuts_by_hand() {
+        use ps2_rt::frontend::{BTN_L3, BTN_R3};
+        let _only = save_states::TRIAL_FOLDER.lock();
+        std::env::set_var("FFX_SETTINGS", "/dev/null");
+        ui_text::FORCED.set(Some(Language::English));
+        let before = choice();
+        rule(Choice { shortcuts: [0; SHORTCUTS.len()], fsr: false, mods: Mods::NONE, ..before });
+        let mut m = Menu::new_value(true, 0, false);
+        let press = |m: &mut Menu, b: u16| { m.button_value(b); m.button_value(0) };
+        let go = |m: &mut Menu, l: &Line| { while m.here_value.and_then(|i| m.lines_value().get(i).cloned()).as_ref() != Some(l) { m.button_value(BTN_BOTTOM); m.button_value(0); } };
+        let add = |m: &mut Menu, name: &str, buttons: u16| {
+            let k = SHORTCUTS.iter().position(|n| *n == name).unwrap();
+            go(m, &Line::AddShortcut);
+            m.button_value(BTN_CROSS); m.button_value(0);
+            assert_eq!(m.shortcuts, Some(ShortcutPage::Choose));
+            go(m, &Line::Action(k));
+            m.button_value(BTN_CROSS); m.button_value(0);
+            assert_eq!(m.lines_value()[m.here_value.unwrap()], Line::Shortcut(k));
+            m.button_value(buttons); m.button_value(0);
+            k
+        };
+        go(&mut m, &Line::Shortcuts);
+        press(&mut m, BTN_CROSS);
+        assert_eq!(m.lines_value(), [Line::AddShortcut]);
+        let fsr = add(&mut m, "fsr", BTN_L1 | BTN_R3);
+        let voices = add(&mut m, "voices", BTN_L3);
+        assert_eq!((choice().shortcuts[fsr], choice().shortcuts[voices]), (BTN_L1 | BTN_R3, BTN_L3));
+        // R3 alone is inside L1 + R3: refused, and the player is told by what.
+        let taken = add(&mut m, "gil", BTN_R3);
+        assert!(choice().shortcuts[taken] == 0 && m.refused.unwrap().contains("FSR"), "{:?}", m.refused);
+        assert_eq!(m.lines_value(), [Line::Shortcut(fsr), Line::Shortcut(voices), Line::AddShortcut]);
+        // The buttons do what the line of the menu does.
+        let (next, shown) = m.shortcut(fsr, false);
+        assert!(next == NextValue::NothingValue && choice().fsr && shown.unwrap().starts_with("FSR : "));
+        // Encounters: none, then those of the game, without the values in between.
+        let encounters = SHORTCUTS.iter().position(|n| *n == "encounters").unwrap();
+        assert_eq!([0, 1].map(|_| { m.shortcut(encounters, false); choice().mods.encounters }), [0, 100]);
+        go(&mut m, &Line::Shortcut(voices));
+        press(&mut m, BTN_SQUARE);
+        assert_eq!((choice().shortcuts[voices], m.lines_value().len()), (0, 2));
+        // Back: the tab, on its line.
+        press(&mut m, BTN_ROUND);
+        assert_eq!((m.shortcuts, m.lines_value()[m.here_value.unwrap()].clone()), (None, Line::Shortcuts));
+        // Each action is a setting, or one of the three that do something else.
+        for k in 0..SHORTCUTS.len() { assert!(k < 3 || m.change(&shortcut_line(k), &mut choice(), true), "{}", SHORTCUTS[k]); }
+        rule(before);
+    }
+
     /// Every tab name, line, value, help sentence, hint and the font sample fit, in the five languages, with letters that
     /// the menu font has.
     #[test]
@@ -877,6 +1068,30 @@ mod tests {
                     let value = m.shown_value(&Line::Update, true, value, arrows);
                     check("name", &name_value, 23.0, false, (right_value - left_value - 48).saturating_sub(font::text_width(&value, 23.0, false) as usize));
                     for (k, line) in wrap(help, right_value - left_value - 24).iter().enumerate() { check("help", line, HELP, false, if k < 2 { right_value - left_value - 24 } else { 0 }); }
+                }
+            }
+            // Pages of the shortcuts: every action, with the longest buttons, with an answer awaited or refused.
+            {
+                let mut m = Menu::new_value(true, 0, false);
+                m.here_value = Some(0);
+                let room = right_value - left_value - 24;
+                for page in [ShortcutPage::List, ShortcutPage::Choose] {
+                    m.shortcuts = Some(page);
+                    let all = m.hints();
+                    let w: usize = all.iter().map(|(a, t)| font::text_width(a, HINT, false) as usize + font::text_width(t, HINT, false) as usize + 8).sum::<usize>() + 22 * (all.len() - 1);
+                    check("hints of the shortcuts", "", HINT, false, 0); assert!(w <= room, "{lang:?} hints of the shortcuts {w} > {room}");
+                }
+                let mut measure = |what: &str, t: &str, room: usize| {
+                    check(what, t, if what == "help" { HELP } else { 23.0 }, false, room);
+                };
+                for l in (0..SHORTCUTS.len()).flat_map(|k| [Line::Shortcut(k), Line::Action(k)]).chain([Line::Shortcuts, Line::AddShortcut]) {
+                    for asked in [false, true] {
+                        if let Line::Shortcut(k) = l { (m.entry_for, m.entry_value) = (Some(k), asked.then_some((false, 0))); }
+                        let (name, value, help, _) = m.texts(&l, false);
+                        let value = if matches!(l, Line::Shortcut(_)) && !asked { Mods::name_of(ps2_rt::frontend::BTN_L1 | ps2_rt::frontend::BTN_R1 | BTN_SQUARE) } else { value };
+                        measure("name", &name, right_value - left_value - 48 - font::text_width(&value, 23.0, false) as usize);
+                        for (k, line) in wrap(help, room).iter().enumerate() { measure("help", line, if k < 2 { room } else { 0 }); }
+                    }
                 }
             }
             for (window, title) in [(true, false), (false, false), (true, true)] {

@@ -746,6 +746,15 @@ fn trial_combination(vbl: u64) -> bool {
     TRIAL.iter().any(|&v| (v..v + 10).contains(&vbl))
 }
 
+/// Trials only: `FFX_TEST_SHORTCUT=<vbl>:<vbl>:<name>,...` holds the buttons of a shortcut from one to the other.
+fn trial_shortcut(vbl: u64) -> u16 {
+    static TRIAL: std::sync::LazyLock<Vec<(u64, u64, usize)>> = std::sync::LazyLock::new(|| std::env::var("FFX_TEST_SHORTCUT").map(|v| v.split(',').filter_map(|t| {
+        let mut p = t.split(':');
+        Some((p.next()?.parse().ok()?, p.next()?.parse().ok()?, settings::SHORTCUTS.iter().position({ let n = p.next()?; move |s| *s == n })?))
+    }).collect()).unwrap_or_default());
+    TRIAL.iter().filter(|t| (t.0..t.1).contains(&vbl)).map(|t| settings::choice().shortcuts[t.2]).fold(0, |a, b| a | b)
+}
+
 /// Trials only: `FFX_TEST_SELECT=<vbl>:<vbl>` holds SELECT from one to the other.
 fn trial_select(vbl: u64) -> bool {
     static TRIAL: std::sync::LazyLock<Option<(u64, u64)>> = std::sync::LazyLock::new(|| { let v = std::env::var("FFX_TEST_SELECT").ok()?; let (a, b) = v.split_once(':')?; Some((a.parse().ok()?, b.parse().ok()?)) });
@@ -993,7 +1002,9 @@ impl App {
         if front == Some(engine::Front::Logos) && self.pad & BTN_CROSS != 0 { self.pad = self.pad & !BTN_CROSS | BTN_START; }
         let mods = settings::choice().mods;
         if trial_combination(f.stats.vbl) { self.pad |= mods.buttons_value; }
-        let (pad, done_value) = self.trigger.turn(self.pad, &mods);
+        self.pad |= trial_shortcut(f.stats.vbl);
+        let (pad, fired) = self.trigger.turn(self.pad, &settings::choice(), std::time::Instant::now());
+        let done_value = fired == Some(settings::Fired::Speed);
         self.pad = pad;
         // Cross held: the cutscene scrolls. The pause keeps control.
         if trial_pass(f.stats.vbl) { self.pad |= BTN_CROSS; }
@@ -1002,6 +1013,25 @@ impl App {
         self.pad = pad;
         if ps2_rt::frame_pacing::PASS.swap(pass, std::sync::atomic::Ordering::Relaxed) != pass { eprintln!("MODS vbl {}: scene skip {}", f.stats.vbl, if pass { "on".into() } else { format!("off ({})", engine::reason_stop()) }); }
         if done_value { let (shown, log) = settings::toggle_speed(); eprintln!("MODS vbl {}: {log}", f.stats.vbl); save_states::announce(shown); }
+        match fired {
+            Some(settings::Fired::Hold) => save_states::announce(ui_text::pick(["Gardez appuyé pour charger", "Hold to load", "Zum Laden halten", "Tieni premuto per caricare", "Mantén pulsado para cargar"])),
+            Some(settings::Fired::Action(k)) => {
+                let full = self.sdl.as_ref().is_some_and(|s| s.in_full_screen());
+                let (next, shown) = menu::Menu::new_value(!self.handheld, 0, engine::front_screen().is_some()).shortcut(k, full);
+                eprintln!("SHORTCUT vbl {}: {}", f.stats.vbl, settings::SHORTCUTS[k]);
+                if let Some(t) = shown { save_states::announce(t); }
+                match next {
+                    menu::NextValue::FullScreen => if let Some(sdl) = self.sdl.as_mut() { sdl.full_toggle_screen() },
+                    menu::NextValue::Record(k) => { save_states::request_value(k); save = true; }
+                    menu::NextValue::Charge(p) => match save_states::choose(&p) {
+                        Ok(()) => quit = true,
+                        Err(e) => { eprintln!("STATES {}: {e}", p.display()); save_states::announce(ui_text::pick(["Chargement impossible", "Could not load", "Laden fehlgeschlagen", "Caricamento fallito", "No se pudo cargar"])); }
+                    },
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
         if toggle {
             self.show_stats = !self.show_stats;
         }
