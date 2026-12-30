@@ -6,6 +6,8 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.provider.OpenableColumns;
+import android.database.Cursor;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
@@ -30,6 +32,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -38,7 +42,7 @@ import java.util.List;
 
 /** Launcher: brings the player's disc image into the app, then starts the game. */
 public class SetupActivity extends Activity {
-    private static final int PICK_DISC = 1, PICK_EXTRAS = 2;
+    private static final int PICK_DISC = 1, PICK_EXTRAS = 2, PICK_SAVES = 3;
     private static final long RESUME_MAX_AGE_MS = 60_000;
     /** A second automatic restart this soon after the previous one is a loop. */
     private static final long RESUME_MIN_INTERVAL_MS = 10_000;
@@ -274,6 +278,7 @@ public class SetupActivity extends Activity {
         text(page, list.length() > 0 ? list.toString().trim() : "No disc image yet.", 14);
         button(page, hasDisc() ? "Replace the disc image" : "Choose my disc image", () -> pick(PICK_DISC));
         button(page, "Add language or Japanese voice files", () -> pick(PICK_EXTRAS));
+        button(page, "Import a save (PCSX2, ARMSX2, Steam...)", () -> pick(PICK_SAVES));
         button(page, "Back", () -> {
             filesScreen = false;
             show();
@@ -330,7 +335,7 @@ public class SetupActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*")
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, request == PICK_EXTRAS);
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, request != PICK_DISC);
         startActivityForResult(intent, request);
     }
 
@@ -344,7 +349,36 @@ public class SetupActivity extends Activity {
         } else if (data.getData() != null) {
             sources.add(data.getData());
         }
-        if (!sources.isEmpty()) ImportJob.begin(this, sources, request == PICK_DISC);
+        if (request == PICK_SAVES) copySaves(sources);
+        else if (!sources.isEmpty()) ImportJob.begin(this, sources, request == PICK_DISC);
+    }
+
+    /** The game reads what is in this folder when it starts (import_saves.rs), and says what it found. */
+    private void copySaves(List<Uri> sources) {
+        File folder = new File(folder(), "import");
+        folder.mkdirs();
+        new Thread(() -> {
+            int copied = 0;
+            for (Uri source : sources) {
+                String name = "";
+                try (Cursor c = getContentResolver().query(source, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                    if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+                }
+                // Only the end of the name matters to the game.
+                name = copied + "-" + name.replaceAll("[^A-Za-z0-9._-]", "_");
+                try (InputStream in = getContentResolver().openInputStream(source);
+                        OutputStream out = new FileOutputStream(new File(folder, name))) {
+                    byte[] buffer = new byte[1 << 16];
+                    int n;
+                    while (in != null && (n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                    copied++;
+                } catch (IOException e) {
+                    new File(folder, name).delete();
+                }
+            }
+            String done = copied > 0 ? "Ready: press Play, the game adds them." : "These files cannot be read.";
+            runOnUiThread(() -> toast(done));
+        }).start();
     }
 
     private void showLicences() {

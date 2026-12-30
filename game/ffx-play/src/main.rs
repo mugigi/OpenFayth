@@ -12,6 +12,7 @@
 mod captures;
 mod direct_start;
 mod disc_choice;
+mod import_saves;
 mod game_code;
 mod earlier;
 mod save_states;
@@ -1190,6 +1191,7 @@ fn main() {
         }
     }
 
+    import_saves::at_start();
     live_language::want(settings::choice().language);
     // Android asks from its own home screen; trials without a window never go on the internet.
     if settings::choice().updates && (std::env::var_os("FFX_TEST_UPDATE").is_some() || !cfg!(target_os = "android") && std::env::var_os("FFX_PLAY_MAX_VBL").is_none()) { update::ask(self_update::look); }

@@ -1,6 +1,6 @@
 //! Player menu (SELECT held, or F2): tabs on the left, lines on the right. The game is stopped while it is open; the engine redraws the same
 //! scene behind it at each change.
-use crate::{captures, menu_help, news, save_states, self_update, launcher::font, settings::{self, choice, corners, rule, size_value, Mods, FRAME_RATES, RESOLUTIONS}, ui_text::{self, pick}};
+use crate::{captures, import_saves, menu_help, news, save_states, self_update, launcher::font, settings::{self, choice, corners, rule, size_value, Mods, FRAME_RATES, RESOLUTIONS}, ui_text::{self, pick}};
 use ffx_assets::voices;
 use ffx_engine::{map::Image, sharp_font::{self, NAMES}};
 use ps2_rt::frontend::{BTN_BOTTOM, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_R1, BTN_ROUND, BTN_SELECT, BTN_START};
@@ -82,6 +82,8 @@ enum Line {
     /// Language of the game's texts (language packs).
     TextLanguage,
     DetailedModels, Encounters, Sensor, Enemies, EnemyHp, Damage, Defense, Ap, ApAll, Gil, /** Index in `Mods::cheats`. */ Cheat(usize), Skip, Speed, Buttons,
+    /// Saves of other versions of the game.
+    ImportSave,
     /// Page of the captured monsters.
     Captures,
     /// Page of the help.
@@ -267,7 +269,7 @@ impl Menu {
             Tab::Interface => {
                 let mut l = vec![TextLanguage, FontValue];
                 if choice().font_value > 0 { l.push(Family(Group::Font)); }
-                l.extend([Fps, MenuHint, Updates]);
+                l.extend([Fps, MenuHint, Updates, ImportSave]);
                 l
             }
             Tab::Audio => (0..4).map(Volume).chain([LanguageValue]).collect(),
@@ -409,6 +411,7 @@ impl Menu {
             _ if left_value => { (self.here_value, self.confirm) = (None, false); return NextValue::Redraw; }
             Line::Captures => { self.captures = Some(captures::View::new(&c, VISIBLE)); return NextValue::Redraw; }
             Line::Topic(k) => { self.page = Some(*k); return NextValue::Redraw; }
+            Line::ImportSave => { if valid { import_saves::run(); } return NextValue::Redraw; }
             _ if !valid => return NextValue::NothingValue,
             Line::Buttons => { self.entry_value = Some((false, 0)); return NextValue::Redraw; }
             Line::Measurement => return NextValue::Measurement,
@@ -650,6 +653,8 @@ impl Menu {
                 pick(["Un ou plusieurs boutons ensemble, puis relâchez. \u{e00b} : annuler.", "One or more buttons together, then release. \u{e00b}: cancel.", "Tasten gemeinsam drücken, loslassen. \u{e00b}: Abbruch.", "Uno o più tasti insieme, poi rilascia. \u{e00b}: annulla.", "Uno o varios botones y suelta. \u{e00b}: cancelar."]), false),
             Line::Buttons => (combination, c.mods.buttons_name(),
                 pick(["Active ou coupe l'accélération. \u{e001} : choisir d'autres boutons.", "Turns speed-up on or off. \u{e001}: pick other buttons.", "Tempo an/aus. \u{e001}: andere Tasten wählen.", "Attiva o ferma l'accelerazione. \u{e001}: altri tasti.", "Activa o quita la aceleración. \u{e001}: otros botones."]), false),
+            Line::ImportSave => (pick(["Importer une sauvegarde", "Import a save", "Spielstand importieren", "Importa un salvataggio", "Importar una partida"]), "\u{25b8}".into(),
+                import_saves::about(), false),
             Line::Captures => (captures::title(), format!("{}  \u{25b8}", captures::summary()), captures::about(), false),
             Line::Help(t, r) => (*t, r.to_string(), "", false),
         };

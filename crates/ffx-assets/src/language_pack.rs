@@ -104,7 +104,7 @@ impl Language {
     pub fn has_extra_effect(self) -> bool { matches!(self, Language::German | Language::Spanish) }
     /// Language word of the program, address 0x567EB0.
     fn word(self) -> u32 { [0x103, 0x106, 0x102, 0x104, 0x105][self as usize] }
-    fn program(self) -> &'static str { ["SCES_504.91", "SCES_504.90", "SCES_504.92", "SCES_504.93", "SCES_504.94"][self as usize] }
+    pub fn program(self) -> &'static str { ["SCES_504.91", "SCES_504.90", "SCES_504.92", "SCES_504.93", "SCES_504.94"][self as usize] }
 }
 
 fn invalid(m: impl Into<String>) -> Error { Error::new(ErrorKind::InvalidData, m.into()) }

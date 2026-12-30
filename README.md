@@ -48,6 +48,11 @@ voices, and your other European discs for the languages. You can do it later too
 **Creating the game stops at the end with an error.** With versions before 1.2.4, a long folder name was enough on Windows: take the latest version. If it still
 fails, open an [issue](../../issues) with the file `setup-log.txt`.
 
+**Can I continue a save from another version?** Yes: menu of the game, *Interface > Import a save*. It reads PCSX2, ARMSX2 and NetherSX2 memory cards
+(`.ps2`), single saves (`.psu`, `.psv`), Steam and Switch saves (`ffx_000`...), PS3 and PS Vita saves once decrypted, and the progress inside a PCSX2 save
+state (`.p2s`): you then start from the last save sphere or the beginning of the scene. The save is added to the game's memory card, your file is not changed. Final Fantasy X only, not X-2.
+On a Linux handheld, copy the files into a folder named `import` next to the game first; on Android, use the button on the application's first page.
+
 **The game asks for the disc image.** You moved it. Show the game where it is: it remembers the place. You can also copy it into the game's folder and name it
 `game.iso`.
 

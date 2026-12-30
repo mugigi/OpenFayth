@@ -35,10 +35,20 @@ pub fn ask() -> Option<PathBuf> {
         "Disco non riconosciuto. Scegli l'immagine di Final Fantasy X (.iso)", "Disco no reconocido. Elige la imagen de Final Fantasy X (.iso)"]);
     let mut question = title;
     loop {
-        let file = window(question)?;
+        let file = window(question, true)?;
         if ffx_assets::language_pack::disc_language(&file).is_some() { return Some(file); }
         question = again;
     }
+}
+
+/// Any file, for the import of a save.
+pub fn any_file(title: &str) -> Option<PathBuf> { window(title, false) }
+
+/// Whether this system can show a file window: not the handhelds, nor Android from inside the game.
+pub fn has_window() -> bool {
+    if cfg!(any(windows, target_os = "macos")) { return true; }
+    let found = |program: &str| std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()));
+    !cfg!(target_os = "android") && (found("zenity") || found("kdialog"))
 }
 
 /// Text of the settings file with the new place of the disc image; every other line stays.
@@ -55,8 +65,9 @@ pub fn with_disc(text: &str, disc: &Path) -> String {
     lines.join("\n") + "\n"
 }
 
+/// The file window of the system; `discs`: shows the disc images only.
 #[cfg(windows)]
-fn window(title: &str) -> Option<PathBuf> {
+fn window(title: &str, discs: bool) -> Option<PathBuf> {
     use std::{ffi::{c_void, OsString}, os::windows::ffi::OsStringExt as _};
     /// `OPENFILENAMEW`.
     #[repr(C)]
@@ -73,7 +84,7 @@ fn window(title: &str) -> Option<PathBuf> {
     const KEEP_CURRENT_FOLDER: u32 = 8;
     const HIDE_READ_ONLY: u32 = 4;
     let wide = |t: &str| t.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (title, filter) = (wide(title), wide("Final Fantasy X (*.iso)\0*.iso;*.ISO;*.001\0*.*\0*.*\0"));
+    let (title, filter) = (wide(title), wide(if discs { "Final Fantasy X (*.iso)\0*.iso;*.ISO;*.001\0*.*\0*.*\0" } else { "*.*\0*.*\0" }));
     let mut file = vec![0u16; 4096];
     let null = std::ptr::null_mut::<c_void>();
     let mut request = Request { size: std::mem::size_of::<Request>() as u32, owner: null, instance: null, filter: filter.as_ptr(), custom_filter: std::ptr::null_mut(), custom_filter_size: 0, filter_index: 1,
@@ -83,34 +94,37 @@ fn window(title: &str) -> Option<PathBuf> {
     // SAFETY: every pointer is null or stays valid during the call; the sizes are those of the buffers.
     if unsafe { GetOpenFileNameW(&mut request) } == 0 { return None; }
     let n = file.iter().position(|&c| c == 0).unwrap_or(file.len());
-    Some(whole(PathBuf::from(OsString::from_wide(&file[..n]))))
+    let file = PathBuf::from(OsString::from_wide(&file[..n]));
+    Some(if discs { whole(file) } else { file })
 }
 
 #[cfg(target_os = "macos")]
-fn window(title: &str) -> Option<PathBuf> {
+fn window(title: &str, discs: bool) -> Option<PathBuf> {
     // The title is given as an argument: nothing in it is read as a script.
     let script = "on run argv\nactivate\nPOSIX path of (choose file with prompt (item 1 of argv))\nend run";
     let answer = std::process::Command::new("/usr/bin/osascript").args(["-e", script, title]).output().ok()?;
     let file = String::from_utf8(answer.stdout).ok()?;
     let file = file.trim_end_matches('\n');
-    (answer.status.success() && !file.is_empty()).then(|| whole(file.into()))
+    (answer.status.success() && !file.is_empty()).then(|| if discs { whole(file.into()) } else { file.into() })
 }
 
 #[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
-fn window(title: &str) -> Option<PathBuf> {
+fn window(title: &str, discs: bool) -> Option<PathBuf> {
     // The file window of the desktop: GNOME and most others, then KDE.
-    let windows: [(&str, &[&str]); 2] = [("zenity", &["--file-selection", "--title", title, "--file-filter=*.iso *.ISO *.001"]), ("kdialog", &["--title", title, "--getopenfilename", ".", "*.iso *.ISO *.001"])];
+    let kinds = if discs { "*.iso *.ISO *.001" } else { "*" };
+    let filter = format!("--file-filter={kinds}");
+    let windows: [(&str, &[&str]); 2] = [("zenity", &["--file-selection", "--title", title, &filter]), ("kdialog", &["--title", title, "--getopenfilename", ".", kinds])];
     for (program, arguments) in windows {
         let Ok(answer) = std::process::Command::new(program).args(arguments).stderr(std::process::Stdio::null()).output() else { continue };
         let file = String::from_utf8(answer.stdout).unwrap_or_default();
         let file = file.trim_end_matches('\n');
-        return (answer.status.success() && !file.is_empty()).then(|| whole(file.into()));
+        return (answer.status.success() && !file.is_empty()).then(|| if discs { whole(file.into()) } else { file.into() });
     }
     None
 }
 
 #[cfg(target_os = "android")]
-fn window(_: &str) -> Option<PathBuf> { None }
+fn window(_: &str, _: bool) -> Option<PathBuf> { None }
 
 /// Image in parts (`game.iso.001`...): the game takes the name without the number.
 #[cfg(not(target_os = "android"))]

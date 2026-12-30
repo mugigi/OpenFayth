@@ -5,6 +5,7 @@
 //! kernel tables; the I/O processor starts afresh.
 
 mod archive;
+pub mod saves;
 
 use std::path::Path;
 
