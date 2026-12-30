@@ -5,6 +5,8 @@ use ffx_assets::voices;
 use ffx_engine::{map::Image, sharp_font::{self, NAMES}};
 use ps2_rt::frontend::{BTN_BOTTOM, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_R1, BTN_ROUND, BTN_SELECT, BTN_SQUARE, BTN_START};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::Relaxed;
+use ffx_rewritten::mods;
 
 const L: usize = 960;
 const H: usize = 720;
@@ -27,7 +29,7 @@ enum Tab { Part, States, Graphics, Interface, Audio, Mods, Help, Update }
 
 /// Lines of the same family, folded under one line. One family is open at a time.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Group { Quality, Shadows, Font, Difficulty, Tempo, Cheats }
+enum Group { Quality, Shadows, Font, Difficulty, Tempo, Cheats, Sigils }
 
 impl Group {
     fn lines(self) -> Vec<Line> {
@@ -40,6 +42,7 @@ impl Group {
             Group::Difficulty => vec![Enemies, EnemyHp, Damage, Defense, Encounters, Sensor],
             Group::Tempo => vec![Speed, Buttons, Skip],
             Group::Cheats => [Gil, Ap, ApAll].into_iter().chain((0..Mods::NONE.cheats.len()).map(Cheat)).collect(),
+            Group::Sigils => (0..SIGILS).map(Sigil).collect(),
         }
     }
 
@@ -50,6 +53,7 @@ impl Group {
         let changed = match self {
             Group::Quality => return String::new(),
             Group::Shadows => return on(c.shadows_value),
+            Group::Sigils => return format!("{} / {SIGILS}", mods::SIGILS_OWNED.load(Relaxed).count_ones()),
             Group::Font => return format!("{} / 3", c.font_scope.iter().filter(|v| **v).count()),
             Group::Difficulty => [c.mods.enemies != none.enemies, c.mods.enemy_hp != none.enemy_hp, c.mods.damage != none.damage, c.mods.defense != none.defense, c.mods.encounters != none.encounters, c.mods.sensor].iter().filter(|v| **v).count(),
             Group::Cheats => [c.mods.gil != none.gil, c.mods.ap != none.ap, c.mods.ap_all].iter().filter(|v| **v).count() + c.mods.cheats.iter().filter(|v| **v).count(),
@@ -81,7 +85,7 @@ enum Line {
     LanguageValue,
     /// Language of the game's texts (language packs).
     TextLanguage,
-    DetailedModels, Encounters, Sensor, Enemies, EnemyHp, Damage, Defense, Ap, ApAll, Gil, /** Index in `Mods::cheats`. */ Cheat(usize), Skip, Speed, Buttons,
+    DetailedModels, Encounters, Sensor, Enemies, EnemyHp, Damage, Defense, Ap, ApAll, Gil, /** Index in `Mods::cheats`. */ Cheat(usize), /** Sigil to give: bit in `mods::SIGILS_OWNED`. */ Sigil(usize), Skip, Speed, Buttons,
     /// Saves of other versions of the game.
     ImportSave,
     /// Page of the captured monsters.
@@ -135,8 +139,35 @@ fn cheat(k: usize) -> (&'static str, &'static str) {
             pick(["Macalania : le temps de la chasse ne s'écoule plus.", "Macalania: the time of the hunt stands still.", "Macalania: Die Zeit der Jagd bleibt stehen.", "Macalania: il tempo della caccia si ferma.", "Macalania: el tiempo de la caza se detiene."])),
         6 => (pick(["Chocobos : course facile", "Chocobos: easy race", "Chocobos: leichtes Rennen", "Chocobo: corsa facile", "Chocobos: carrera fácil"]),
             pick(["Un ballon retire 60 s et les oiseaux ne coûtent rien.", "A balloon takes 60 s off and birds cost nothing.", "Ein Ballon zieht 60 s ab, Vögel kosten nichts.", "Un palloncino toglie 60 s, gli uccelli non contano.", "Un globo quita 60 s y los pájaros no cuestan."])),
-        _ => (pick(["Blitzball : prix de Wakka", "Blitzball: Wakka's prizes", "Blitzball: Wakkas Preise", "Blitzball: premi di Wakka", "Blitzbol: premios de Wakka"]),
+        7 => (pick(["Blitzball : prix de Wakka", "Blitzball: Wakka's prizes", "Blitzball: Wakkas Preise", "Blitzball: premi di Wakka", "Blitzbol: premios de Wakka"]),
             pick(["Rouleaux et Sceau de Jupiter proposés vite, gagnés dès la 3e place.", "His reels and Jupiter Sigil come up soon; third place is enough.", "Seine Walzen und das Jupiter-Siegel gibt es bald, ab Platz 3.", "Rulli e Sigillo di Giove arrivano presto: basta il 3° posto.", "Sus rodillos y el sello de Júpiter salen pronto: basta ser 3.º"])),
+        _ => (pick(["Al Bhed traduit", "Al Bhed translated", "Al Bhed übersetzt", "Al Bhed tradotto", "Al Bhed traducido"]),
+            pick(["Tout se lit sans les manuels, qui restent à trouver.", "Read it all without the primers, which are still to be found.", "Alles lesbar, auch ohne die Lexika. Sie bleiben zu finden.", "Si legge tutto senza i manuali, ancora da trovare.", "Se lee todo sin los manuales, que siguen por encontrar."])),
+    }
+}
+
+/// Sigils of the celestial weapons.
+const SIGILS: usize = 7;
+
+/// Name of a sigil, and whose weapon it completes, in the order of the game's key items.
+fn sigil(k: usize) -> (&'static str, &'static str) {
+    let of = |name: &'static str| match name {
+        "Tidus" => pick(["Complète l'arme ultime de Tidus.", "Completes the celestial weapon of Tidus.", "Vollendet die Solaris-Waffe von Tidus.", "Completa l'arma finale di Tidus.", "Completa el arma final de Tidus."]),
+        "Yuna" => pick(["Complète l'arme ultime de Yuna.", "Completes the celestial weapon of Yuna.", "Vollendet die Solaris-Waffe von Yuna.", "Completa l'arma finale di Yuna.", "Completa el arma final de Yuna."]),
+        "Auron" => pick(["Complète l'arme ultime d'Auron.", "Completes the celestial weapon of Auron.", "Vollendet die Solaris-Waffe von Auron.", "Completa l'arma finale di Auron.", "Completa el arma final de Auron."]),
+        "Kimahri" => pick(["Complète l'arme ultime de Kimahri.", "Completes the celestial weapon of Kimahri.", "Vollendet die Solaris-Waffe von Kimahri.", "Completa l'arma finale di Kimahri.", "Completa el arma final de Kimahri."]),
+        "Wakka" => pick(["Complète l'arme ultime de Wakka.", "Completes the celestial weapon of Wakka.", "Vollendet die Solaris-Waffe von Wakka.", "Completa l'arma finale di Wakka.", "Completa el arma final de Wakka."]),
+        "Lulu" => pick(["Complète l'arme ultime de Lulu.", "Completes the celestial weapon of Lulu.", "Vollendet die Solaris-Waffe von Lulu.", "Completa l'arma finale di Lulu.", "Completa el arma final de Lulu."]),
+        _ => pick(["Complète l'arme ultime de Rikku.", "Completes the celestial weapon of Rikku.", "Vollendet die Solaris-Waffe von Rikku.", "Completa l'arma finale di Rikku.", "Completa el arma final de Rikku."]),
+    };
+    match k {
+        0 => (pick(["Sceau Solaire", "Sun Sigil", "Sonnensiegel", "Sigillo del Sole", "Sello del Sol"]), of("Tidus")),
+        1 => (pick(["Sceau Lunaire", "Moon Sigil", "Mondsiegel", "Sigillo della Luna", "Sello de la Luna"]), of("Yuna")),
+        2 => (pick(["Sceau de Saturne", "Saturn Sigil", "Saturn-Siegel", "Sigillo di Saturno", "Sello de Saturno"]), of("Kimahri")),
+        3 => (pick(["Sceau de Jupiter", "Jupiter Sigil", "Jupiter-Siegel", "Sigillo di Giove", "Sello de Júpiter"]), of("Wakka")),
+        4 => (pick(["Sceau de Mercure", "Mercury Sigil", "Merkur-Siegel", "Sigillo di Mercurio", "Sello de Mercurio"]), of("Rikku")),
+        5 => (pick(["Sceau de Mars", "Mars Sigil", "Mars-Siegel", "Sigillo di Marte", "Sello de Marte"]), of("Auron")),
+        _ => (pick(["Sceau de Vénus", "Venus Sigil", "Venus-Siegel", "Sigillo di Venere", "Sello de Venus"]), of("Lulu")),
     }
 }
 
@@ -303,7 +334,7 @@ impl Menu {
                 l
             }
             Tab::Audio => (0..4).map(Volume).chain([LanguageValue]).collect(),
-            Tab::Mods => vec![DetailedModels, Family(Group::Difficulty), Family(Group::Tempo), Family(Group::Cheats), Captures],
+            Tab::Mods => vec![DetailedModels, Family(Group::Difficulty), Family(Group::Tempo), Family(Group::Cheats), Family(Group::Sigils), Captures],
             Tab::Update => {
                 let mut l = if self_update::offered().is_some() { vec![Update] } else { Vec::new() };
                 if let Some(v) = self_update::offered().or_else(crate::update::newer) { l.push(Help(pick(["Nouvelle version", "New version", "Neue Version", "Nuova versione", "Versión nueva"]), v)); }
@@ -423,6 +454,15 @@ impl Menu {
             Line::State(_) if !valid => { (self.action, self.confirm) = (notch(self.action, actions().len()), false); return NextValue::Redraw; }
             // To the left of a line without a value: back to the tabs.
             _ if left_value => { (self.here_value, self.confirm) = (None, false); return NextValue::Redraw; }
+            // Not taken back: it could be one that the player has won.
+            Line::Sigil(k) => {
+                // Already there: nothing to ask. Otherwise a warning first, then a second press.
+                if valid && mods::SIGILS_OWNED.load(Relaxed) >> k & 1 == 0 && self.confirmed(NextValue::Close) == NextValue::Close {
+                    mods::SIGILS_TO_GIVE.fetch_or(1 << k, Relaxed);
+                    mods::SIGILS_OWNED.fetch_or(1 << k, Relaxed);
+                }
+                return NextValue::Redraw;
+            }
             Line::Captures => { self.captures = Some(captures::View::new(&c, VISIBLE)); return NextValue::Redraw; }
             Line::Topic(k) => { self.page = Some(*k); return NextValue::Redraw; }
             Line::ImportSave => { if valid { import_saves::run(); } return NextValue::Redraw; }
@@ -631,6 +671,8 @@ impl Menu {
                         pick(["Force et PV des ennemis, dégâts, défense, combats aléatoires.", "Enemy strength and HP, damage, defense, random battles.", "Gegnerstärke und -HP, Schaden, Abwehr, Zufallskämpfe.", "Forza e PV dei nemici, danni, difesa, scontri casuali.", "Fuerza y PV enemigos, daño, defensa, combates aleatorios."])),
                     Group::Cheats => (pick(["Triche", "Cheats", "Cheats", "Trucchi", "Trucos"]),
                         pick(["Gils, overdrives, invincibilité, mini-jeux sans la corvée.", "Gil, overdrives, invincibility, minigames made easy.", "Gil, Ekstasen, Unbesiegbarkeit, leichte Minispiele.", "Guil, Turbo, invincibilità, minigiochi facili.", "Guiles, Turbos, invencibilidad, minijuegos fáciles."])),
+                    Group::Sigils => (pick(["Sceaux des armes ultimes", "Celestial weapon sigils", "Siegel der Solaris-Waffen", "Sigilli delle armi finali", "Sellos de las armas finales"]),
+                        pick(["Donne un sceau, au choix. Il reste dans la sauvegarde.", "Gives the sigil you choose. It stays in the save.", "Gibt ein Siegel deiner Wahl. Es bleibt im Spielstand.", "Dà il sigillo che scegli. Resta nel salvataggio.", "Da el sello que elijas. Se queda en la partida."])),
                     Group::Tempo => (pick(["Vitesse et cinématiques", "Speed and cutscenes", "Tempo und Sequenzen", "Velocità e filmati", "Velocidad y escenas"]),
                         pick(["Accélérer le jeu, passer les cinématiques.", "Speed the game up, skip the cutscenes.", "Spiel beschleunigen, Sequenzen überspringen.", "Accelerare il gioco, saltare i filmati.", "Acelerar el juego, saltar las escenas."])),
                 };
@@ -765,6 +807,13 @@ impl Menu {
                 pick(["Les absents du combat gagnent aussi les Points de Compétences.", "Those who did not fight earn Ability Points too.", "Auch wer nicht kämpft, erhält Abilitypunkte.", "Anche chi non combatte ottiene i Punti Abilità.", "Quienes no lucharon también ganan los puntos."]), true),
             Line::Gil => (pick(["Gils gagnés", "Gil earned", "Erhaltene Gil", "Guil ottenuti", "Guiles ganados"]), times(c.mods.gil),
                 pick(["Multipliés à la fin de chaque combat.", "Multiplied at the end of each battle.", "Am Ende jedes Kampfes vervielfacht.", "Moltiplicati alla fine di ogni scontro.", "Multiplicados al final de cada combate."]), true),
+            Line::Sigil(k) => {
+                let (name, about) = sigil(*k);
+                let value = if mods::SIGILS_OWNED.load(Relaxed) >> k & 1 != 0 { pick(["Obtenu", "Owned", "Erhalten", "Ottenuto", "Obtenido"]) } else { pick(["Donner", "Give", "Geben", "Dai", "Dar"]) };
+                let warning = pick(["Attention, irréversible : le sceau restera dans ta partie. Confirmer ?", "Warning, this cannot be undone: the sigil stays in your game. Confirm?",
+                    "Achtung, unwiderruflich: Das Siegel bleibt im Spielstand. Bestätigen?", "Attenzione, irreversibile: il sigillo resterà nella partita. Confermi?", "Atención, irreversible: el sello se quedará en tu partida. ¿Confirmar?"]);
+                (name, value.to_string(), if self.confirm { warning } else { about }, false)
+            }
             Line::Cheat(k) => {
                 let (name, about) = cheat(*k);
                 (name, yes(c.mods.cheats[*k]), about, true)
@@ -1215,15 +1264,30 @@ mod tests {
             press(&mut m, BTN_R1);
             for _ in 0..m.lines_value().len() { press(&mut m, BTN_RIGHT); press(&mut m, BTN_LEFT); m.here_value.get_or_insert(0); m.image(false); press(&mut m, BTN_BOTTOM); }
         }
+        // A sigil is given only at the second press, and never asked for twice.
+        while m.tabs()[m.tab_value].0 != Tab::Mods { press(&mut m, BTN_R1); }
+        mods::SIGILS_TO_GIVE.store(0, Relaxed);
+        mods::SIGILS_OWNED.store(0, Relaxed);
+        m.unfold(Group::Sigils);
+        m.here_value = m.lines_value().iter().position(|l| *l == Line::Sigil(3));
+        press(&mut m, BTN_CROSS); m.image(false);
+        assert!(m.confirm && mods::SIGILS_TO_GIVE.load(Relaxed) == 0);
+        press(&mut m, BTN_ROUND);
+        assert!(!m.confirm && mods::SIGILS_TO_GIVE.load(Relaxed) == 0);
+        press(&mut m, BTN_CROSS); press(&mut m, BTN_CROSS);
+        assert_eq!(mods::SIGILS_TO_GIVE.load(Relaxed), 1 << 3);
+        press(&mut m, BTN_CROSS);
+        assert!(!m.confirm);
+        m.fold();
         // Speed combination: the Cross that opens the entry does not count, nor do the arrows; START cancels.
         while m.tabs()[m.tab_value].0 != Tab::Mods { press(&mut m, BTN_R1); }
         // The difficulty family opens on its line, and Circle closes it from any of its lines.
         m.here_value = Some(1);
         press(&mut m, BTN_CROSS);
-        assert_eq!((m.lines_value().len(), m.here_value), (11, Some(1)));
+        assert_eq!((m.lines_value().len(), m.here_value), (12, Some(1)));
         press(&mut m, BTN_BOTTOM); press(&mut m, BTN_BOTTOM); m.image(false);
         press(&mut m, BTN_ROUND);
-        assert_eq!((m.lines_value().len(), m.here_value), (5, Some(1)));
+        assert_eq!((m.lines_value().len(), m.here_value), (6, Some(1)));
         m.unfold(Group::Tempo);
         m.here_value = m.lines_value().iter().position(|l| matches!(l, Line::Buttons));
         for (b, expected) in [(BTN_START, "\u{e003} \u{e008}"), (BTN_TOP, "\u{e003} \u{e008}"), (BTN_L1 | BTN_ROUND, "\u{e002} \u{e005}")] {

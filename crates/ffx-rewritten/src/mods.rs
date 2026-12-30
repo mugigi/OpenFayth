@@ -19,7 +19,10 @@ pub static ENEMY_HP: AtomicU16 = AtomicU16::new(100);
 /// Gil won in battle, in percent.
 pub static GIL: AtomicU16 = AtomicU16::new(100);
 /// The cheats that are only on or off, in the order of `Cheat`.
-pub static CHEATS: [AtomicBool; 8] = [const { AtomicBool::new(false) }; 8];
+pub static CHEATS: [AtomicBool; 9] = [const { AtomicBool::new(false) }; 9];
+/// Sigils of the celestial weapons, in the order of `SIGILS`, one bit each: those that the party has, those to give.
+pub static SIGILS_OWNED: AtomicU8 = AtomicU8::new(0);
+pub static SIGILS_TO_GIVE: AtomicU8 = AtomicU8::new(0);
 /// How many of each monster the Monster Arena has received, for the menu.
 pub static CAPTURES: [AtomicU8; 139] = [const { AtomicU8::new(0) }; 139];
 /// First four letters of the game's name for the current map: its area.
@@ -28,8 +31,10 @@ pub static ZONE: AtomicU32 = AtomicU32::new(0);
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cheat { /** The party loses no HP in battle. */ Invincible, /** Spells use up no MP. */ Magic, /** Overdrive gauges always full. */ Overdrive, /** Enemies always leave their rare item. */ RareItems,
     /** Thunder Plains: one bolt avoided is worth two hundred in a row. */ Lightning, /** Macalania: the time of the butterfly hunt stands still. */ Butterflies, /** Calm Lands: one balloon is enough to win the race in zero seconds. */ Race,
-    /** Luca: Wakka's prizes are offered at once, and the first three places win them. */ Blitzball }
+    /** Luca: Wakka's prizes are offered at once, and the first three places win them. */ Blitzball,
+    /** Al Bhed is shown as if every primer had been found. */ AlBhed }
 
+pub const TO_CONV_ALBHED_WORD: u32 = 0x0020_21f8;
 pub const MS_BATTLE_ENCOUNT_EXE: u32 = 0x001a_e658;
 pub const MS_MENU_CHECK_LOOK: u32 = 0x001d_c100;
 pub const MS_BTL_GET_TERM: u32 = 0x001d_c888;
@@ -42,6 +47,17 @@ pub fn encounter(c: &mut Ctx) {
         p => c.set_f(12, c.f(12) * p as f32 / 100.0),
     }
     original(c, MS_BATTLE_ENCOUNT_EXE);
+}
+
+/// `TOConvAlbhedWord(letter, result)`: a letter of an Al Bhed sentence, translated if its primer has been found. The primers
+/// themselves stay as they are: they are still to be found, and nothing goes into the save.
+pub fn al_bhed_letter(c: &mut Ctx) {
+    const PRIMERS: usize = 0x0031_d1e0;
+    if !CHEATS[Cheat::AlBhed as usize].load(Relaxed) { return original(c, TO_CONV_ALBHED_WORD); }
+    let found: [u8; 4] = c.ram[PRIMERS..PRIMERS + 4].try_into().unwrap();
+    write(&mut c.ram, PRIMERS, &0x03ff_ffffu32.to_le_bytes());
+    original(c, TO_CONV_ALBHED_WORD);
+    write(&mut c.ram, PRIMERS, &found);
 }
 
 /// `MsMenuCheckLook()`: -1 if an ally able to act has the ability. Undecipherable enemies stay so.
@@ -134,11 +150,28 @@ const PATCHES: [Patch; 13] = [clock(0x7983), clock(0x79f9), balloons(134_258), b
 /// To call at the end of each picture.
 pub fn cheats(ram: &mut [u8]) {
     apply_cheats(ram, &|k| CHEATS[k as usize].load(Relaxed));
+    sigils(ram);
     const RECEIVED: usize = 0x0031_d6dc;
     if let Some(received) = ram.get(RECEIVED..RECEIVED + CAPTURES.len()) { for (place, n) in CAPTURES.iter().zip(received) { place.store(*n, Relaxed); } }
     // The script opens with the place of the map's name.
     let script = word(ram, SCRIPT) & 0x1ff_ffff;
     if script != 0 { ZONE.store(word(ram, script + word(ram, script + 12)) as u32, Relaxed); }
+}
+
+/// Numbers of the sigils among the key items: Sun, Moon, Saturn, Jupiter, Mercury, Mars, Venus.
+const SIGILS: [usize; 7] = [36, 38, 40, 43, 45, 47, 49];
+
+/// Gives the sigils asked for in the menu, as the game does: one bit per key item, kept in the save.
+fn sigils(ram: &mut [u8]) {
+    const KEY_ITEMS: usize = 0x0031_d95c;
+    let give = SIGILS_TO_GIVE.swap(0, Relaxed);
+    let mut owned = 0;
+    for (k, n) in SIGILS.into_iter().enumerate() {
+        let Some(items) = ram.get_mut(KEY_ITEMS + n / 8) else { return };
+        if give >> k & 1 != 0 { *items |= 1 << (n % 8); }
+        owned |= (*items >> (n % 8) & 1) << k;
+    }
+    SIGILS_OWNED.store(owned, Relaxed);
 }
 
 /// Script of the current map.
@@ -223,6 +256,20 @@ mod tests {
             apply_cheats(&mut ram, &|_| false);
             assert!(ram == original);
         }
+    }
+
+    #[test]
+    fn sigils_one_at_a_time() {
+        let mut ram = vec![0u8; 0x0080_0000];
+        SIGILS_TO_GIVE.store(1 << 3, Relaxed);
+        sigils(&mut ram);
+        assert_eq!(SIGILS_OWNED.load(Relaxed), 1 << 3);
+        // Jupiter: key item 43, and nothing else.
+        assert_eq!(ram.iter().map(|b| b.count_ones()).sum::<u32>(), 1);
+        assert_eq!(ram[0x0031_d95c + 5], 1 << 3);
+        let before = ram.clone();
+        sigils(&mut ram);
+        assert!(ram == before);
     }
 
     #[test]

@@ -938,6 +938,7 @@ pub static TABLE: &[Rewritten] = &[
     Rewritten { address_value: 0x0015_d940, name_value: "MovieViewer_FrameOut", f: nothing },
     Rewritten { address_value: ATEL_STREAM_SEEK, name_value: "Atel_StreamSeek", f: find_line_spoken },
     Rewritten { address_value: crate::mods::MS_BATTLE_ENCOUNT_EXE, name_value: "MsBattleEncountExe", f: crate::mods::encounter },
+    Rewritten { address_value: crate::mods::TO_CONV_ALBHED_WORD, name_value: "TOConvAlbhedWord", f: crate::mods::al_bhed_letter },
     Rewritten { address_value: crate::mods::MS_MENU_CHECK_LOOK, name_value: "MsMenuCheckLook", f: crate::mods::sensor },
     Rewritten { address_value: crate::mods::MS_BTL_GET_TERM, name_value: "MsBtlGetTerm", f: crate::mods::battle_end },
     Rewritten { address_value: crate::mods::MS_CALC_DAMAGE_COMMAND, name_value: "MsCalcDamageCommand", f: crate::mods::damage },
