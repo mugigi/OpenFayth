@@ -38,7 +38,7 @@ jobs:
         with: { name: log-shell, path: log/*, if-no-files-found: ignore }
   # The engine for a Mac: Metal and the other libraries of the system can only be linked with Apple's tools.
   engine-mac:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -117,7 +117,7 @@ jobs:
         include:
           - { os: ubuntu-22.04, name: linux-x86_64 }
           - { os: windows-latest, name: windows-x86_64 }
-          - { os: macos-14, name: macos-aarch64 }
+          - { os: macos-26, name: macos-aarch64 }
     runs-on: ${{ matrix.os }}
     steps:
       # The sources go into the program as they are in the repository, also when packed on Windows.
