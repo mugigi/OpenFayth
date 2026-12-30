@@ -97,56 +97,104 @@ impl Map {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Setting { world: Mat4, maps: [Map; 2], to_value: [f32; 4], tint: [f32; 4], zone: [f32; 4], z: [f32; 4] }
+struct Setting { world: Mat4, maps: [Map; 3], to_value: [f32; 4], tint: [f32; 4], zone: [f32; 4], z: [f32; 4] }
+
+/// One number between 0 and 1.
+const MASK: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+/// A shadow map and its summary (`shadows_near.wgsl`).
+struct Sheet { side: u32, /** Thrown colour: the tubes of the scene are used as they are. */ color_value: wgpu::TextureView, depth: wgpu::TextureView, squares: wgpu::TextureView, around: wgpu::TextureView, links: [wgpu::BindGroup; 2] }
+
+/// What can change the shape of a piece of scenery: visibility, matrix, key of the moving shapes.
+type Pose = (bool, [u32; 16], u32);
+
+/// What the scenery maps show.
+struct Drawn {
+    frame: Mat4,
+    place: usize,
+    /// Each piece as it was first seen here, and those that have changed since: only these are drawn again.
+    first: std::collections::BTreeMap<u16, Pose>,
+    moving: std::collections::BTreeSet<u16>,
+    /// Pictures since the moving pieces were drawn.
+    age: u32,
+}
 
 pub struct Shadows {
     side_value: u32,
-    /// Thrown colour: the scenery's tubes are used as they are.
-    color_value: wgpu::TextureView,
-    /// Scenery, then characters.
-    maps: [wgpu::TextureView; 2],
-    /// What the scenery map shows: its frame, its place, and how many pictures ago it was drawn.
-    drawn: Option<(Mat4, usize, u32)>,
+    /// Still scenery, characters, moving scenery.
+    maps: [Sheet; 3],
+    drawn: Option<Drawn>,
+    /// Tubes of the summaries: squares, then around.
+    summaries: [wgpu::RenderPipeline; 2],
     tube: wgpu::RenderPipeline,
+    /// Except on a handheld: how dark each point is, in fewer pixels than the picture. Its tube, how the last pass reads it, and (mask, link, size).
+    tube_mask: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
+    mask: Option<(wgpu::TextureView, wgpu::BindGroup, [u32; 2])>,
     plan: wgpu::BindGroupLayout,
     buffer_value: wgpu::Buffer,
     nearest: wgpu::Sampler,
     direction: Option<V>,
     /// The light is sliding towards a new direction.
     sliding: bool,
-    /// Scenery alone seen from the camera: thrown colour, depth, size.
-    floors: Option<(wgpu::TextureView, wgpu::TextureView, [u32; 2])>,
+    /// Characters: camera -> screen, as their palettes are already in (x, y, w).
+    screen_clip: Mat4,
+    on_characters: bool,
+    /// Pixels of the picture for one of the mask, in each direction.
+    step: u32,
+    /// Characters alone seen from the camera: thrown colour, depth, size.
+    people: Option<(wgpu::TextureView, wgpu::TextureView, [u32; 2])>,
 }
 
 impl Shadows {
     pub fn new_item(m: &Engine, side_value: u32) -> Shadows {
         let d = &m.device;
-        let color_value = d.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: side_value, height: side_value, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
         let image = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } };
         let plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
             wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } },
-            image(1), image(2), image(3), image(4),
+            image(1), image(2), image(3), image(4), image(6), image(7), image(8), image(9),
             wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering) }] });
         let code = d.create_shader_module(wgpu::include_wgsl!("shadows.wgsl"));
         let component = |src_factor, dst_factor| wgpu::BlendComponent { src_factor, dst_factor, operation: wgpu::BlendOperation::Add };
-        let tube = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
-            layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&plan], push_constant_ranges: &[] })),
+        let light_version = side_value <= 1024;
+        let mask_plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[image(0)] });
+        let build = |name: &str, plans: &[&wgpu::BindGroupLayout], target: wgpu::ColorTargetState| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
+            layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: plans, push_constant_ranges: &[] })),
             vertex: wgpu::VertexState { module: &code, entry_point: Some("full"), compilation_options: Default::default(), buffers: &[] },
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some(if side_value <= 1024 { "shadow_light" } else { "shadow" }), compilation_options: Default::default(),
-                // Multiplies the image; the alpha does not change.
-                targets: &[Some(wgpu::ColorTargetState { format: FORMAT, write_mask: wgpu::ColorWrites::COLOR,
-                    blend: Some(wgpu::BlendState { color: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Src), alpha: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::One) }) })] }),
-            multiview: None, cache: None });
+            fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some(name), compilation_options: Default::default(), targets: &[Some(target)] }), multiview: None, cache: None });
+        // Multiplies the image; the alpha does not change.
+        let multiply = wgpu::ColorTargetState { format: FORMAT, write_mask: wgpu::ColorWrites::COLOR,
+            blend: Some(wgpu::BlendState { color: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Src), alpha: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::One) }) };
+        let tube = if light_version { build("shadow_light", &[&plan], multiply) } else { build("shadow", &[&plan, &mask_plan], multiply) };
+        let tube_mask = (!light_version).then(|| (build("mask", &[&plan], wgpu::ColorTargetState { format: MASK, blend: None, write_mask: wgpu::ColorWrites::ALL }), mask_plan));
+        let near_plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[image(0),
+            wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering) }] });
+        let near_code = d.create_shader_module(wgpu::include_wgsl!("shadows_near.wgsl"));
+        let summaries = ["squares", if side_value <= 1024 { "around_light" } else { "around" }].map(|name| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
+            layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&near_plan], push_constant_ranges: &[] })),
+            vertex: wgpu::VertexState { module: &near_code, entry_point: Some("full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(), multisample: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState { format: crate::DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Always, stencil: Default::default(), bias: Default::default() }),
+            fragment: Some(wgpu::FragmentState { module: &near_code, entry_point: Some(name), compilation_options: Default::default(), targets: &[] }), multiview: None, cache: None }));
+        let nearest = d.create_sampler(&Default::default());
+        let sheet = |side: u32| {
+            let color_value = d.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
+            let (depth, squares, around) = (m.depth_value(side, side), m.depth_value(side / 8, side / 8), m.depth_value(side / 8, side / 8));
+            let links = [&depth, &squares].map(|v| d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &near_plan, entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(v) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&nearest) }] }));
+            Sheet { side, color_value, depth, squares, around, links }
+        };
+        // The map of the characters is tight around them: half the side is still finer than that of the scenery.
+        let maps = [sheet(side_value), sheet(side_value.min(2048)), sheet(side_value.min(1024))];
         let buffer_value = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: std::mem::size_of::<Setting>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Shadows { side_value, color_value, maps: [m.depth_value(side_value, side_value), m.depth_value(side_value, side_value)], drawn: None, tube, plan, buffer_value, nearest: d.create_sampler(&Default::default()), direction: None, sliding: false, floors: None }
+        Shadows { side_value, maps, drawn: None, summaries, tube, tube_mask, mask: None, step: 1, plan, buffer_value, nearest, direction: None, sliding: false, screen_clip: Default::default(), on_characters: false, people: None }
     }
 
     /// Draws the shadow map of this image (after `CharacterGpu::prepare`). False: no light or nobody in the scene, nothing to
     /// apply. Leaves the view `view_value` in place.
-    pub fn prepare(&mut self, m: &Engine, choice: Choice, view_value: &Ambience, scenery_value: Option<(&SceneryAnime, &SceneryCharge, &RenderingState)>, state_value: &CharactersState, characters_value: &CharacterGpu) -> bool {
+    pub fn prepare(&mut self, m: &Engine, choice: Choice, rows: u32, view_value: &Ambience, scenery_value: Option<(&SceneryAnime, &SceneryCharge, &RenderingState)>, state_value: &CharactersState, characters_value: &CharacterGpu) -> bool {
         let scenery_value = scenery_value.filter(|_| choice.of_scenery);
         if scenery_value.is_none() { self.drawn = None; if !choice.of_characters { return false; } }
         let Some((wanted_value, part)) = light(state_value) else { self.direction = None; return false };
@@ -206,85 +254,131 @@ impl Shadows {
             let radius = 1.25f32.powi((radius.ln() / 1.25f32.ln()).ceil() as i32);
             let (above, below) = (half[2] * 1.1 + MARGIN, half[2] + (radius * 1.5).max(40.0));
             let mid: V = std::array::from_fn(|k| [ax, ay, to_value].iter().enumerate().map(|(n, a)| a[k] * (bounds[0][n] + bounds[1][n]) / 2.0).sum());
-            (frame_value(to_value, (ax, ay), mid, radius, above, below, 2.0 * radius / self.side_value as f32), radius, above + below)
+            (frame_value(to_value, (ax, ay), mid, radius, above, below, 2.0 * radius / self.maps[1].side as f32), radius, above + below)
         });
-        let pass = |map: &wgpu::TextureView, drawings: &mut dyn FnMut(&mut wgpu::RenderPass)| {
+        let pass = |map: &Sheet, drawings: &mut dyn FnMut(&mut wgpu::RenderPass)| {
             let mut e = m.device.create_command_encoder(&Default::default());
-            drawings(&mut e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.color_value, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: map, stencil_ops: None,
+            {
+            let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &map.color_value, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &map.depth, stencil_ops: None,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }) }),
-                ..Default::default() }));
+                ..Default::default() });
+            drawings(&mut p);
+            }
+            for ((tube, link), target) in self.summaries.iter().zip(&map.links).zip([&map.squares, &map.around]) {
+                let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: target, stencil_ops: None, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }) }),
+                    ..Default::default() });
+                p.set_pipeline(tube);
+                p.set_bind_group(0, link, &[]);
+                p.draw(0..3, 0..1);
+            }
             m.file.submit([e.finish()]);
         };
         // Scenery: its matrix, then camera -> characters' world -> light.
         if let Some((anime, charge, rendering)) = scenery_value {
             let (frame, place) = (sun_value.matrix(), std::ptr::from_ref(charge) as usize);
-            // Moving scenery is drawn again: at each picture, or now and then on a handheld.
-            let life = if self.side_value <= 1024 { 8 } else { 1 };
-            match &mut self.drawn {
-                Some((f, p, age)) if *f == frame && *p == place && *age + 1 < life => *age += 1,
-                drawn => {
-                    *drawn = Some((frame, place, 0));
-                    m.rule_clip(&Affine::de_clip(&clip_matrix(&view_value.matrix, view_value.screen)).then_value(&world).then_value(&sun_value).matrix());
-                    pass(&self.maps[0], &mut |p| { for after in [false, true] { anime.draw_for_shadow(m, p, charge, rendering, after); } });
+            let now: std::collections::BTreeMap<u16, Pose> = charge.casters().into_iter().filter_map(|(i, shapes)| rendering.objects.get(i as usize)
+                .map(|o| (i, (rendering.visible(i), o.matrix.map(f32::to_bits), if shapes { o.scrolling[0].to_bits() } else { 0 })))).collect();
+            if self.drawn.as_ref().is_none_or(|d| d.place != place) { self.drawn = Some(Drawn { frame: [[f32::NAN; 4]; 4], place, first: now.clone(), moving: Default::default(), age: 0 }); }
+            if let Some(d) = &mut self.drawn {
+                // A piece that starts to move leaves the still map for good.
+                let before = d.moving.len();
+                d.moving.extend(now.iter().filter(|(i, pose)| d.first.get(i) != Some(pose)).map(|(i, _)| *i));
+                let again = d.frame != frame || d.moving.len() != before;
+                // On a handheld, the moving pieces are drawn again now and then.
+                d.age += 1;
+                let moved = !d.moving.is_empty() && (again || d.age >= if self.side_value <= 1024 { 8 } else { 1 });
+                d.frame = frame;
+                if again || moved { m.rule_clip(&Affine::de_clip(&clip_matrix(&view_value.matrix, view_value.screen)).then_value(&world).then_value(&sun_value).matrix()); }
+                if again { pass(&self.maps[0], &mut |p| { for after in [false, true] { anime.draw_for_shadow(m, p, charge, rendering, after, &|i| !d.moving.contains(&i)); } }); }
+                if moved {
+                    d.age = 0;
+                    pass(&self.maps[2], &mut |p| { for after in [false, true] { anime.draw_for_shadow(m, p, charge, rendering, after, &|i| d.moving.contains(&i)); } });
                 }
             }
         }
         // Characters: their palettes end up in the clipping space, the map is deduced from (x, y, w).
         if let Some((sun, ..)) = &actors {
             m.rule_clip(&world.then_value(sun).matrix());
-            pass(&self.maps[1], &mut |p| characters_value.draw_for_shadow(m, p));
+            pass(&self.maps[1], &mut |p| characters_value.draw_for_shadow(m, p, false));
         }
         m.rule_view(view_value);
         // Written depth: z / w = a + b / w.
         let (cw, cz) = ([clip[0][3], clip[1][3], clip[2][3]], [clip[0][2], clip[1][2], clip[2][2]]);
         let a = dot(cz, cw) / dot(cw, cw);
+        self.screen_clip = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, a, 1.0], [0.0, 0.0, clip[3][2] - a * clip[3][3], 0.0]];
+        self.on_characters = choice.on_characters;
+        self.step = if rows >= 1000 { 2 } else { 1 };
         let force = (part * 1.25).clamp(0.45, 0.85) * [0.6, 1.0, 1.3][choice.force.min(2) as usize];
         let force = force.min(1.0);
         // The shadows of the scenery on itself are already partly painted into its textures; a tiny relief of it (lip, fold) casts none.
-        let scenery = if scenery_value.is_some() { Map::new(&sun_value, self.side_value, radius_value, top_value + radius_value * 1.5, 1.8, 0.5) } else { Map::UNUSED };
+        let of_scenery = |sheet: &Sheet, used: bool| if used { Map::new(&sun_value, sheet.side, radius_value, top_value + radius_value * 1.5, 1.8, 0.5) } else { Map::UNUSED };
+        let scenery = of_scenery(&self.maps[0], scenery_value.is_some());
+        let moving = of_scenery(&self.maps[2], scenery_value.is_some() && self.drawn.as_ref().is_some_and(|d| !d.moving.is_empty()));
         // Characters: shadows start right under the feet, unless their own folds would show.
-        let actors = actors.map_or(Map::UNUSED, |(sun, radius, height)| Map::new(&sun, self.side_value, radius, height, if choice.on_characters { 1.8 } else { 0.3 }, 1.0));
-        let u = Setting { world: world.matrix(), maps: [scenery, actors], to_value: [to_value[0], to_value[1], to_value[2], force], tint: [0.26, 0.28, 0.36, 0.0], zone: [center[0], center[1], center[2], zone],
-            z: [a, clip[3][2] - a * clip[3][3], choice.on_characters as u8 as f32, 0.0] };
+        let actors = actors.map_or(Map::UNUSED, |(sun, radius, height)| Map::new(&sun, self.maps[1].side, radius, height, if choice.on_characters { 1.8 } else { 0.3 }, 1.0));
+        let u = Setting { world: world.matrix(), maps: [scenery, actors, moving], to_value: [to_value[0], to_value[1], to_value[2], force], tint: [0.26, 0.28, 0.36, 0.0], zone: [center[0], center[1], center[2], zone],
+            z: [a, clip[3][2] - a * clip[3][3], choice.on_characters as u8 as f32, if self.tube_mask.is_some() { self.step as f32 } else { 0.0 }] };
         m.file.write_buffer(&self.buffer_value, 0, crate::bytes_value(std::slice::from_ref(&u)));
         true
     }
 
     /// Darkens the scene already drawn, whose depth has been kept: the whole scenery, and the characters if `Choice::on_characters`.
-    pub fn apply(&mut self, m: &Engine, scene: &InternalTarget, scenery_value: Option<(&SceneryAnime, &SceneryCharge, &RenderingState)>) {
-        let size_value = [scene.width_value, scene.height_value];
-        if self.floors.as_ref().is_none_or(|s| s.2 != size_value) {
+    pub fn apply(&mut self, m: &Engine, scene: &InternalTarget, view_value: &Ambience, characters_value: &CharacterGpu) {
+        // Unread when the characters receive the shadows: one point is enough.
+        let size_value = if self.on_characters { [1, 1] } else { [scene.width_value, scene.height_value] };
+        if self.people.as_ref().is_none_or(|s| s.2 != size_value) {
             let color_value = m.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: size_value[0], height: size_value[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
                 dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
-            self.floors = Some((color_value, m.depth_value(size_value[0], size_value[1]), size_value));
+            self.people = Some((color_value, m.depth_value(size_value[0], size_value[1]), size_value));
         }
-        let Some((color_value, floors, _)) = &self.floors else { return };
-        {
+        let Some((color_value, people, _)) = &self.people else { return };
+        if !self.on_characters {
+            m.rule_clip(&self.screen_clip);
             let mut e = m.device.create_command_encoder(&Default::default());
-            {
-                let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None,
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: color_value, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], // discarding it also loses the depth on some mobile drivers
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: floors, stencil_ops: None, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }) }),
-                    ..Default::default() });
-                if let Some((anime, charge, rendering)) = scenery_value { for after in [false, true] { anime.draw_for_shadow(m, &mut p, charge, rendering, after); } }
-            }
+            characters_value.draw_for_shadow(m, &mut e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: color_value, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], // discarding it also loses the depth on some chips
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: people, stencil_ops: None, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }) }),
+                ..Default::default() }), true);
             m.file.submit([e.finish()]);
+            m.rule_view(view_value);
         }
         let link_value = m.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.plan, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: self.buffer_value.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&scene.depth_value) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.maps[0]) },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.maps[1]) },
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(floors) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.maps[0].depth) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.maps[1].depth) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(people) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.maps[0].around) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.maps[1].around) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.maps[2].depth) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.maps[2].around) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.nearest) }] });
         let mut e = m.device.create_command_encoder(&Default::default());
+        if let Some((tube, plan)) = &self.tube_mask {
+            let size_value = [scene.width_value.div_ceil(self.step), scene.height_value.div_ceil(self.step)];
+            if self.mask.as_ref().is_none_or(|k| k.2 != size_value) {
+                let view = m.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: size_value[0], height: size_value[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2, format: MASK, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
+                let link = m.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: plan, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }] });
+                self.mask = Some((view, link, size_value));
+            }
+            if let Some((view, ..)) = &self.mask {
+                let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
+                p.set_pipeline(tube);
+                p.set_bind_group(0, &link_value, &[]);
+                p.draw(0..3, 0..1);
+            }
+        }
         {
             let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &scene.view_value, resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })], ..Default::default() });
             p.set_pipeline(&self.tube);
             p.set_bind_group(0, &link_value, &[]);
+            if let (Some(_), Some((_, link, _))) = (&self.tube_mask, &self.mask) { p.set_bind_group(1, link, &[]); }
             p.draw(0..3, 0..1);
         }
         m.file.submit([e.finish()]);

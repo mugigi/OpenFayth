@@ -86,6 +86,11 @@ struct SunOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
     if (textureSample(images, filter_v, s.uv, s.layer).a * 255.0 / 128.0 * s.alpha < 0.5) { discard; }
     return vec4<f32>(1.0);
 }
+// Where the characters are in the picture: every point that `fragment` draws, even the thin edges of the hair.
+@fragment fn fragment_place(s: SunOutput) -> @location(0) vec4<f32> {
+    if (min(textureSample(images, filter_v, s.uv, s.layer).a * 255.0 / 128.0, 1.0) * s.alpha * 128.0 < 0.999) { discard; }
+    return vec4<f32>(1.0);
+}
 
 @vertex fn vertex_v(
     @location(0) lp0: vec4<f32>, @location(1) lp1: vec4<f32>, @location(2) lp2: vec4<f32>, @location(3) lp3: vec4<f32>,

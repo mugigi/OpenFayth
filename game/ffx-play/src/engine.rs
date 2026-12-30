@@ -1107,7 +1107,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         // in 3D: it keeps the game's shadows.
         let with_shadows = choice.shadows_value && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off && backgrounds.0.empty_between(0..u32::MAX) && d.state_value.post.fixed_color().is_none() && {
             let o = shadows_value.get_or_insert_with(|| ffx_engine::shadows::Shadows::new_item(&engine_value, if gles() { 1024 } else { 4096 }));
-            o.prepare(&engine_value, choice.shadow, &d.state_value.view_value, c.map(|c| (&anime, &c.scenery_value, &d.state_value.scenery_value)), &d.state_value.characters_value, &characters_value)
+            o.prepare(&engine_value, choice.shadow, scene.height_value, &d.state_value.view_value, c.map(|c| (&anime, &c.scenery_value, &d.state_value.scenery_value)), &d.state_value.characters_value, &characters_value)
         };
         characters_value.without_game_shadows = with_shadows && choice.shadow.of_characters;
         // `opaque`: scenery and characters; `rest`: what is drawn over the shadows.
@@ -1133,7 +1133,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let mut commence = |guard_value: bool, drawings: &dyn Fn(&mut wgpu::RenderPass)| {
             if let (true, Some(o)) = (with_shadows, &mut shadows_value) {
                 engine_value.image_with_depth(&scene.view_value, &scene.depth_value, |p| part_3d(p, true, false));
-                o.apply(&engine_value, &scene, c.map(|c| (&anime, &c.scenery_value, &d.state_value.scenery_value)));
+                o.apply(&engine_value, &scene, &d.state_value.view_value, &characters_value);
                 engine_value.next_here(&scene.view_value, &scene.depth_value, guard_value, drawings);
             } else if guard_value { engine_value.image_with_depth(&scene.view_value, &scene.depth_value, drawings); } else { engine_value.image(&scene.view_value, &scene.depth_value, drawings); }
         };

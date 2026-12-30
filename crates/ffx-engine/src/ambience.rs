@@ -784,6 +784,14 @@ fn tube(device: &wgpu::Device, code: &wgpu::ShaderModule, plan: &wgpu::PipelineL
     })
 }
 
+/// Neither the sky, nor the layers without depth, nor water.
+fn stops_light(g: &Group) -> bool { !g.rank.background && (g.blend_value == Blend::Opaque || g.write_z) && !water(g) }
+/// A wide flat animated surface: it has nothing to hide from the light, and would cover the whole shadow map.
+fn water(g: &Group) -> bool {
+    let side = |k: usize| g.max[k] - g.min[k];
+    g.anime != 0 && side(1) < 0.1 * side(0).min(side(2))
+}
+
 /// Tube variant of a group (second index of `SceneryAnime::tubes`).
 fn variant(g: &Group) -> usize {
     g.blend_value as usize + if g.write_z && g.blend_value != Blend::Opaque { 2 } else { 0 }
@@ -809,6 +817,15 @@ pub struct SceneryCharge {
     blocks: std::sync::Mutex<(Vec<u8>, Vec<u8>)>,
     /// Animated images by swap: image index -> (swap group, one texture per image of the group).
     exchanges: std::collections::HashMap<usize, (usize, Vec<[wgpu::BindGroup; 4]>)>,
+}
+impl SceneryCharge {
+    /// Objects that stop the light (see `draw_for_shadow`), and whether their very shape is animated, not only their place.
+    /// Images that slide and colours that change are no movement.
+    pub(crate) fn casters(&self) -> std::collections::BTreeMap<u16, bool> {
+        let mut found = std::collections::BTreeMap::new();
+        for g in self.groups.iter().filter(|g| stops_light(g) && g.object != u16::MAX) { *found.entry(g.object).or_insert(false) |= g.anime == 1; }
+        found
+    }
 }
 
 impl SceneryAnime {
@@ -945,8 +962,8 @@ impl SceneryAnime {
     }
 
     /// What stops the light and receives the shadows: neither the sky nor the layers without depth.
-    pub(crate) fn draw_for_shadow(&self, m: &Engine, pass: &mut wgpu::RenderPass, charge: &SceneryCharge, state_value: &RenderingState, after_characters: bool) -> usize {
-        self.draw_filter(m, pass, charge, state_value, after_characters, |g| !g.rank.background && (g.blend_value == Blend::Opaque || g.write_z))
+    pub(crate) fn draw_for_shadow(&self, m: &Engine, pass: &mut wgpu::RenderPass, charge: &SceneryCharge, state_value: &RenderingState, after_characters: bool, chosen: &dyn Fn(u16) -> bool) -> usize {
+        self.draw_filter(m, pass, charge, state_value, after_characters, |g| stops_light(g) && chosen(g.object))
     }
 
     fn draw_filter(&self, m: &Engine, pass: &mut wgpu::RenderPass, charge: &SceneryCharge, state_value: &RenderingState, after_characters: bool, guard_value: impl Fn(&Group) -> bool) -> usize {

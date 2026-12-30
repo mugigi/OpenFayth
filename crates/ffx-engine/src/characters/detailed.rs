@@ -34,6 +34,11 @@ const PALETTES_ADDRESS: u32 = 0x4000;
 const IMAGES_ADDRESS: u32 = 0xa000;
 
 
+/// Auron has two busts, and the game shows one or the other: arm resting in the coat, or out of its sleeve in battle.
+/// The detailed model only has the first: in battle, the simple bust replaces that piece of it.
+/// (character, simple part that the detailed model also has, simple part that replaces it).
+const BUSTS: [(u16, usize, usize); 1] = [(3, 2, 1)];
+
 /// What moves a bone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drive {
@@ -76,6 +81,8 @@ struct Detailed {
     reflection: ([f32; 3], f32, f32),
     cloth: OnceLock<Cloth>,
     rest: Vec<Mat4>,
+    /// Without the bust, and the clothes of what remains.
+    without_bust: OnceLock<(Arc<PlanModel>, Cloth)>,
 }
 
 static WANTED: AtomicBool = AtomicBool::new(false);
@@ -196,7 +203,7 @@ impl Detailed {
         for (simple, &b) in remap.iter().enumerate() {
             if b != NOT_COVERED { bones.get_mut(b as usize)?.drive = Drive::Simple(simple as u16); }
         }
-        Some(Detailed { plan: Arc::new(plan), bones, order, simple_bones: remap.len(), simple_rest: OnceLock::new(), textures, additive, base_colors, reflection, cloth: OnceLock::new(), rest: world })
+        Some(Detailed { plan: Arc::new(plan), bones, order, simple_bones: remap.len(), simple_rest: OnceLock::new(), textures, additive, base_colors, reflection, cloth: OnceLock::new(), rest: world, without_bust: OnceLock::new() })
     }
 
     /// Finds the fingers: the simple hand has a thumb and two pairs of fingers, the detailed one five fingers.
@@ -288,8 +295,56 @@ impl Detailed {
         0
     }
 
-    /// `parents`: of the bones of the simple model.
-    fn cloth(&self, simple: &PlanModel, simple_rest: &[Mat4], parents: &[u16]) -> Cloth {
+    /// The model without the triangles that lie nearest to the simple part `bust`; `other`: the part shown in its place.
+    fn cut(&self, simple: &PlanModel, simple_rest: &[Mat4], fingers: &HashMap<u16, (u16, Finger)>, bust: usize, other: usize) -> PlanModel {
+        // At rest the two models do not hold their arms alike: both are laid in the pose of the simple one.
+        let rest = self.pose(&|b| simple_rest.get(b as usize).copied().unwrap_or(IDENTITY), fingers, simple_rest);
+        let places = |plan: &PlanModel, rest: &[Mat4]| -> Vec<Vec<[f32; 3]>> {
+            let of = |b: u16| rest.get(b as usize).copied().unwrap_or(IDENTITY);
+            let skin = influences(&plan.model, false);
+            plan.model.parts_value.iter().zip(&skin).map(|(p, skin)| skin.iter().map(|s| point(skinned(&plan.model, s, &of), &of(p.os))).collect()).collect()
+        };
+        let simple_places = places(simple, simple_rest);
+        let mut triangles: Vec<(usize, [[f32; 3]; 3])> = Vec::new();
+        for (p, part) in simple.model.parts_value.iter().enumerate() {
+            for t in part.under_meshes.iter().flat_map(|s| &s.strips).flat_map(|s| s.vertices.windows(3)) {
+                triangles.push((p, [t[0], t[1], t[2]].map(|v| simple_places[p][v.position_index as usize])));
+            }
+        }
+        let own = places(&self.plan, &rest);
+        // Squared distance to the nearest triangle of some parts.
+        let to = |c: [f32; 3], of: &dyn Fn(usize) -> bool| triangles.iter().filter(|t| of(t.0)).map(|&(_, t)| { let d = subtract(c, blend_corners(t, nearest_point(c, t))); dot(d, d) }).fold(f32::INFINITY, f32::min);
+        // At the seam the pieces overlap, without a slit between them: a triangle stays if one corner is out of the bust, unless
+        // another one would stick out of what is shown, on the side of the arm that changes (the left one, x > 0).
+        const STICKS_OUT: f32 = 150.0;
+        let corner = |q: [f32; 3]| (to(q, &|p| p == bust) < to(q, &|p| p != bust && p != other), q[0] > 0.0 && to(q, &|p| p != bust) > STICKS_OUT * STICKS_OUT);
+        let mut plan = PlanModel { model: self.plan.model.clone(), os: self.plan.os.clone(), simulated: self.plan.simulated.clone(), materials: self.plan.materials.clone(),
+            dimensions: self.plan.dimensions.clone(), colors: self.plan.colors.clone(), zones: Vec::new() };
+        let corners: Vec<Vec<(bool, bool)>> = own.iter().map(|p| p.iter().map(|&q| corner(q)).collect()).collect();
+        for (p, part) in plan.model.parts_value.iter_mut().enumerate() {
+            for mesh in &mut part.under_meshes {
+                let mut kept: Vec<ffx_models::format::Strip> = Vec::new();
+                for strip in &mesh.strips {
+                    let mut open = false;
+                    for (j, t) in strip.vertices.windows(3).enumerate() {
+                        let c = [t[0], t[1], t[2]].map(|v| corners[p][v.position_index as usize]);
+                        if c.iter().all(|c| c.0) || c.iter().any(|c| c.0 && c.1) { open = false; continue; }
+                        if !open {
+                            // One triangle out of two is turned over: a piece that begins on such a one keeps its side.
+                            kept.push(ffx_models::format::Strip { vertices: if j % 2 == 1 { vec![t[0], t[0], t[1]] } else { vec![t[0], t[1]] } });
+                            open = true;
+                        }
+                        kept.last_mut().unwrap().vertices.push(t[2]);
+                    }
+                }
+                mesh.strips = kept;
+            }
+        }
+        plan
+    }
+
+    /// `parents`: of the bones of the simple model; `ignored`: part of the simple model that is not shown.
+    fn cloth(&self, simple: &PlanModel, simple_rest: &[Mat4], parents: &[u16], ignored: Option<usize>) -> Cloth {
         // Steps between two bones: at rest a sleeve hangs against the hip, and must not take hold of it.
         let line = |mut b: u16| { let mut l = vec![b]; while let Some(&p) = parents.get(b as usize) { if p == b || l.len() > parents.len() { break; } l.push(p); b = p; } l };
         let steps = |a: &[u16], b: &[u16]| a.iter().enumerate().find_map(|(i, x)| Some(i + b.iter().position(|y| x == y)?)).unwrap_or(99);
@@ -300,7 +355,7 @@ impl Detailed {
         let skin = influences(&simple.model, false);
         let (mut guides, mut places, mut ranks): (Vec<Guide>, Vec<[f32; 3]>, HashMap<(u8, u16), u16>) = Default::default();
         let mut triangles: Vec<[u16; 3]> = Vec::new();
-        for (p, part) in simple.model.parts_value.iter().enumerate() {
+        for (p, part) in simple.model.parts_value.iter().enumerate().filter(|(p, _)| Some(*p) != ignored) {
             for strip in part.under_meshes.iter().flat_map(|s| &s.strips) {
                 for t in strip.vertices.windows(3) {
                     let t = [t[0].position_index, t[1].position_index, t[2].position_index];
@@ -408,7 +463,7 @@ fn lay_textures(ram: &mut [u8], s: u32) {
 
 /// Models already handed to the engine: identifiers of the model and of its textures; fingers found.
 #[derive(Default)]
-pub(super) struct Sent(HashMap<u16, (u32, Vec<u32>, HashMap<u16, (u16, Finger)>)>);
+pub(super) struct Sent(HashMap<u16, (u32, Vec<u32>, HashMap<u16, (u16, Finger)>)>, /** The same, for the models without their bust. */ HashMap<u16, u32>);
 
 /// Puts the detailed model on an actor that is about to be drawn. Outputs: false if the actor keeps its simple model.
 pub(super) fn dress(ram: &[u8], actor: u32, simple: &PlanModel, instance: &mut InstanceState, sent: &mut Sent, last_id: &mut u32, state: &mut CharactersState) -> bool {
@@ -431,8 +486,22 @@ pub(super) fn dress(ram: &[u8], actor: u32, simple: &PlanModel, instance: &mut I
     let os_ram = u32_(ram, actor + ACTOR_OS);
     let simple_bone = |b: u16| os_matrix(ram, actor, os_ram, b);
     let world = d.pose(&simple_bone, fingers, simple_rest);
+    let shown = |k: usize| instance.parts_value.get(k).is_some_and(|&a| a > 0.0);
+    let busts = BUSTS.iter().find(|b| b.0 == id);
+    // The simple bust, if the detailed model does not have the one that is shown.
+    let bust = busts.filter(|b| shown(b.2)).map(|&(_, own, other)| {
+        let mut e = instance.clone();
+        for (k, a) in e.parts_value.iter_mut().enumerate() { if k != other { *a = 0.0; } }
+        (e, own, other)
+    });
+    let parents = || skeleton(ram, m).0.iter().map(|b| b.0).collect::<Vec<u16>>();
+    let mut model = *model;
+    let without = bust.as_ref().map(|&(_, own, other)| d.without_bust.get_or_init(|| (Arc::new(d.cut(simple, simple_rest, fingers, own, other)), d.cloth(simple, simple_rest, &parents(), Some(own)))));
+    if let Some((plan, _)) = without {
+        model = *sent.1.entry(id).or_insert_with(|| { *last_id += 1; state.new_models.push((*last_id, plan.clone())); *last_id });
+    }
     if !instance.cloth.is_empty() {
-        let cloth = d.cloth.get_or_init(|| d.cloth(simple, simple_rest, &skeleton(ram, m).0.iter().map(|b| b.0).collect::<Vec<u16>>()));
+        let cloth = match without { Some((_, cloth)) => cloth, None => d.cloth.get_or_init(|| d.cloth(simple, simple_rest, &parents(), busts.map(|b| b.2))) };
         let frame = |part: u8| simple_bone(simple.model.parts_value[part as usize].os);
         let frames: Vec<Mat4> = (0..simple.model.parts_value.len() as u8).map(frame).collect();
         let places: Vec<[f32; 3]> = cloth.guides.iter().map(|g| {
@@ -448,7 +517,7 @@ pub(super) fn dress(ram: &[u8], actor: u32, simple: &PlanModel, instance: &mut I
             [q[0], q[1], q[2], 1.0]
         }).collect();
     }
-    instance.model = *model;
+    instance.model = model;
     instance.textures = textures.clone();
     instance.os = d.plan.os.iter().map(|&b| world.get(b as usize).copied().unwrap_or(IDENTITY)).collect();
     instance.parts_value = vec![((instance.alpha * 128.0) as i32).clamp(0, 128) as f32 / 128.0; d.plan.model.parts_value.len()];
@@ -461,6 +530,7 @@ pub(super) fn dress(ram: &[u8], actor: u32, simple: &PlanModel, instance: &mut I
         (instance.reflection_size, instance.coeff_reflection) = (d.reflection.1, d.reflection.2);
     }
     instance.normals = None;
+    if let Some((e, ..)) = bust { state.instances.push(e); }
     true
 }
 

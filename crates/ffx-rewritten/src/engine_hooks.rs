@@ -41,6 +41,22 @@ fn give_aeons(c: &mut Ctx) {
     eprintln!("TEST-AEONS");
 }
 
+/// Tests only, with `FFX_TEST_BATTLE`: `FFX_TEST_PARTY=a,b,c` makes these three fight (0 Tidus, 1 Yuna, 2 Auron, 3 Kimahri,
+/// 4 Wakka, 5 Lulu, 6 Rikku), with every command learnt.
+fn choose_party(c: &mut Ctx) {
+    const MS_DEBUG_FULL_MEMBER: u32 = 0x1bcba8;
+    const MS_DEBUG_FULL_COMMAND: u32 = 0x1bcc90;
+    const MS_SET_SAVE_PARTY_MEMBER: u32 = 0x1be2f0;
+    let Ok(v) = std::env::var("FFX_TEST_PARTY") else { return };
+    let party: Vec<u32> = v.split(',').filter_map(|n| n.parse().ok()).collect();
+    if party.len() != 3 { return; }
+    call(c, MS_DEBUG_FULL_MEMBER);
+    call(c, MS_DEBUG_FULL_COMMAND);
+    for (k, &n) in party.iter().enumerate() { c.set32(A0 + k, n); }
+    call(c, MS_SET_SAVE_PARTY_MEMBER);
+    eprintln!("TEST-PARTY {party:?}");
+}
+
 /// Tests only: `FFX_TEST_BATTLE=<vbl>:<zone>:<scene>` requests a battle as the game's scripts do.
 fn launch_battle(c: &mut Ctx) {
     use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, OnceLock};
@@ -54,6 +70,7 @@ fn launch_battle(c: &mut Ctx) {
     let Some([vbl, zone, scene]) = *read_back else { return };
     if (c.vblank_frames as u64) < vbl || DONE.swap(true, Relaxed) { return; }
     give_aeons(c);
+    choose_party(c);
     c.set32(A0, (zone << 16 | scene) as u32);
     c.set32(A1, 0);
     c.set32(A1 + 1, 0);

@@ -35,40 +35,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: log-shell, path: log/*, if-no-files-found: ignore }
-  # The engine for a Mac: Metal and the other libraries of the system can only be linked with Apple's tools.
-  engine-mac:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust
-        run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
-      - name: Every shader through Metal, without any game
-        run: |
-          set -o pipefail; mkdir -p log
-          export FFX_WEATHER_PPM="$PWD/log"; cd game; cargo test --locked --release -p ffx-engine --lib -- --ignored --nocapture --test-threads=1 2>&1 | tee ../log/metal.txt
-      - name: Build the engine
-        run: |
-          set -o pipefail
-          {
-            cargo build --locked --release --manifest-path tools/setup/app/Cargo.toml --bin openfayth-setup
-            cargo fetch --locked --manifest-path game/Cargo.toml
-            tools/setup/app/target/release/openfayth-setup --engine --target macos --source . --rust "$(rustc --print sysroot)" \
-              --cargo-home "${CARGO_HOME:-$HOME/.cargo}" --zig none --work "$RUNNER_TEMP/engine-macos" --out engines/macos
-            codesign -dv engines/macos/ffx-play; otool -L engines/macos/ffx-play; vtool -show-build engines/macos/ffx-play
-          } 2>&1 | tee log/engine-mac.txt
-      - uses: actions/upload-artifact@v4
-        with: { name: engine-mac, path: engines, compression-level: 1 }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: log-engine-mac, path: log/*, if-no-files-found: ignore }
   # The engine for each other system, from the public sources only, compiled and linked as the setup does on a player's computer.
   engines:
-    needs: engine-mac
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: engine-mac, path: engines }
       - name: Install Rust
         run: |
           rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
@@ -91,9 +62,7 @@ jobs:
                 --work "$RUNNER_TEMP/engine-$t" --out "engines/$t"
               rm -rf "$RUNNER_TEMP/engine-$t"
             done
-            # Downloaded files lose the right to run.
-            chmod 755 engines/macos/ffx-play
-            for t in windows linux handheld android macos; do
+            for t in windows linux handheld android; do
               program=$(ls "engines/$t" | grep -v '^engine\.txt$')
               tar czf "release/engine-$t.tar.gz" -C "engines/$t" "$program" engine.txt
               echo "$t $(sed -n 's/^interface=//p' "engines/$t/engine.txt") $(stat -c %s "release/engine-$t.tar.gz")" \
@@ -160,6 +129,22 @@ jobs:
         with: { name: shell, path: shell }
       - uses: actions/download-artifact@v4
         with: { name: engines, path: engines }
+      # Metal and the other libraries of the system can only be linked with Apple's tools. All that needs a Mac is in this
+      # one job: GitHub has few of them, and often cancels a second one.
+      - name: Every shader through Metal, then the engine for a Mac
+        if: runner.os == 'macOS'
+        run: |
+          set -o pipefail
+          (cd game; FFX_WEATHER_PPM="$GITHUB_WORKSPACE/log" cargo test --locked --release -p ffx-engine --lib -- --ignored --nocapture --test-threads=1) 2>&1 | tee log/metal.txt
+          {
+            tools/setup/app/target/release/openfayth-setup --engine --target macos --source . --rust "$(rustc --print sysroot)" \
+              --cargo-home "${CARGO_HOME:-$HOME/.cargo}" --zig none --work "$RUNNER_TEMP/engine-macos" --out engines/macos
+            rm -rf "$RUNNER_TEMP/engine-macos"
+            codesign -dv engines/macos/ffx-play; otool -L engines/macos/ffx-play; vtool -show-build engines/macos/ffx-play
+            tar czf out/engine-macos.tar.gz -C engines/macos ffx-play engine.txt
+            echo "macos $(sed -n 's/^interface=//p' engines/macos/engine.txt) $(stat -f %z out/engine-macos.tar.gz)" \
+              "$(shasum -a 256 out/engine-macos.tar.gz | cut -d' ' -f1)" | tee out/engines-macos.txt
+          } 2>&1 | tee log/engine-mac.txt
       - name: Pack
         run: |
           set -o pipefail
@@ -240,8 +225,9 @@ jobs:
         if: always()
         with: { name: "log-${{ matrix.name }}", path: log/* , if-no-files-found: ignore }
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [engines, build]
+    # Without the Mac if GitHub had none to lend; never without the others.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -250,6 +236,8 @@ jobs:
       - name: Publish
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
+          test -f out/OpenFayth-Setup-windows-x86_64.exe -a -f out/OpenFayth-Setup-linux-x86_64.tar.gz -a -f out/engines.txt
+          if [ -f out/engines-macos.txt ]; then cat out/engines-macos.txt >> out/engines.txt; rm out/engines-macos.txt; fi
           cat > notes.md <<'N'
           One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed. No game data is included.
 
@@ -297,7 +285,7 @@ jobs:
           N
           gh release create "$GITHUB_REF_NAME" out/* --latest --title "OpenFayth Setup ${GITHUB_REF_NAME#setup-v}" --notes-file notes.md
   report:
-    needs: [shell, engine-mac, engines, build, release]
+    needs: [shell, engines, build, release]
     if: always()
     runs-on: ubuntu-latest
     steps:

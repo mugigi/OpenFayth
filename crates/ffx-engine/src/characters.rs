@@ -1220,7 +1220,8 @@ fn array_layers(m: &Engine) -> u32 { if m.adapter.get_info().backend == wgpu::Ba
 pub struct CharacterGpu {
     /// The game's shadows (round, projected) give way to the shadow map.
     pub without_game_shadows: bool,
-    tube_sun: wgpu::RenderPipeline,
+    /// Shadow map, then place of the characters in the picture.
+    tubes_sun: [wgpu::RenderPipeline; 2],
     /// See `TUBE_FULL`.
     tubes: [wgpu::RenderPipeline; 4],
     random_draws: Vec<RandomDraw>,
@@ -1450,7 +1451,7 @@ impl CharacterGpu {
                 targets: &[Some(wgpu::ColorTargetState { format: FORMAT, write_mask: wgpu::ColorWrites::ALL, blend: None })] }),
             multiview: None, cache: None });
         // Shadow map: the same vertices, all the faces.
-        let tube_sun = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None, layout: Some(&plan),
+        let tubes_sun = ["fragment_sun", "fragment_place"].map(|name| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None, layout: Some(&plan),
             vertex: wgpu::VertexState { module: &code, entry_point: Some("sun_vertex"), compilation_options: Default::default(), buffers: &[wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<CharacterVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
@@ -1458,9 +1459,9 @@ impl CharacterGpu {
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: true, depth_compare: wgpu::CompareFunction::GreaterEqual, stencil: Default::default(), bias: Default::default() }),
             multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some("fragment_sun"), compilation_options: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some(name), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format: FORMAT, write_mask: wgpu::ColorWrites::ALL, blend: None })] }),
-            multiview: None, cache: None });
+            multiview: None, cache: None }));
         // Shadows: without binding nor depth write, black blended by the alpha.
         let tube_shadow = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
             layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[], push_constant_ranges: &[] })),
@@ -1478,7 +1479,7 @@ impl CharacterGpu {
             multiview: None, cache: None });
         let shadows_value = d.create_buffer(&wgpu::BufferDescriptor { label: None, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
             size: (SHADOWS_MAX * SEGMENTS_SHADOW * 3 * std::mem::size_of::<ShadowVertex>()) as u64 });
-        CharacterGpu { without_game_shadows: false, tube_sun, tube_projected, filter_clamp, texture_reflection, tube_shadow, shadows_value, vertices_shadow_count: 0, shadows_after: false, tubes, random_draws: Vec::new(), plan_palettes, plan_params, plan_layers, filter_value, models: HashMap::new(), textures: HashMap::new(), arrays: HashMap::new(), hd: HashMap::new(), loader: None, last_hd: HashMap::new(), image: 0,
+        CharacterGpu { without_game_shadows: false, tubes_sun, tube_projected, filter_clamp, texture_reflection, tube_shadow, shadows_value, vertices_shadow_count: 0, shadows_after: false, tubes, random_draws: Vec::new(), plan_palettes, plan_params, plan_layers, filter_value, models: HashMap::new(), textures: HashMap::new(), arrays: HashMap::new(), hd: HashMap::new(), loader: None, last_hd: HashMap::new(), image: 0,
             common_value: [None, None], turn: 0, data_value: Vec::new(), alignment_value: (d.limits().min_uniform_buffer_offset_alignment as usize).max(16), places: Vec::new(), actors: Vec::new() }
     }
 
@@ -1708,11 +1709,11 @@ impl CharacterGpu {
         1
     }
 
-    /// All the actors into the shadow map (`Shadows::prepare`).
-    pub(crate) fn draw_for_shadow(&self, m: &Engine, pass: &mut wgpu::RenderPass) {
+    /// All the actors into the shadow map (`Shadows::prepare`), or (`in_picture`) where they are in the picture.
+    pub(crate) fn draw_for_shadow(&self, m: &Engine, pass: &mut wgpu::RenderPass, in_picture: bool) {
         let Some(common_data) = &self.common_value[self.turn] else { return };
         pass.set_bind_group(0, &m.link_view, &[]);
-        pass.set_pipeline(&self.tube_sun);
+        pass.set_pipeline(&self.tubes_sun[in_picture as usize]);
         for a in self.actors.iter().filter(|a| !a.random_draws.is_empty()) {
             let Some(mesh) = self.models.get(&a.model).and_then(|m| m.mesh.as_ref()) else { continue };
             pass.set_bind_group(2, &common_data.link_params, &[a.params]);
