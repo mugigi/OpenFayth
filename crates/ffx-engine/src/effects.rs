@@ -1190,6 +1190,9 @@ impl Textures {
         self.external.extend(images.into_iter().take(KEPT));
     }
 
+    /// For the log: images supplied already decoded, and their memory in MB.
+    pub fn memory(&self) -> String { format!("supplied={}/{}MB module={}MB", self.external.len(), self.external.values().map(|i| i.rgba.len()).sum::<usize>() >> 20, self.d.len() >> 20) }
+
     pub fn add_image(&mut self, tex0: u64, image: Image) {
         self.external.insert(tex0 & TEX0_KEY, image);
     }
@@ -1508,6 +1511,9 @@ impl Effects {
         e.copy_texture_to_texture(scene.as_image_copy(), self.screen.as_ref().unwrap().0.as_image_copy(), scene.size());
         m.file.submit([e.finish()]);
     }
+
+    /// For the log: images sent to the GPU.
+    pub fn sent(&self) -> usize { self.images.len() }
 
     /// The image of this TEX0 has been replaced in `Textures` (`add_image`): it will be sent back at the next `prepare`.
     pub fn forget_image(&mut self, tex0: u64) {

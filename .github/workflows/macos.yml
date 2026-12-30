@@ -1,0 +1,312 @@
+# Builds OpenFayth Setup (one program that compiles the game on the player's computer) for Windows, Linux and macOS and
+# publishes it as a release, on a tag "setup-v*". The program holds the engine already compiled for each system, the
+# sources of the game code library, Rust, Zig and SDL2: no game code and no game data. It is proved by building with
+# it, without a disc, with nothing else in the PATH. Each engine is also published alone (engine-*.tar.gz, engines.txt).
+# The result of each run is also left on the branch "ci-report".
+name: Setup, macOS trial
+on:
+  push:
+    # Trial of the Mac version: everything but the release.
+    branches: [macos-test]
+permissions:
+  contents: write
+env:
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+jobs:
+  # The Android application without any game: interface and SDL2. Google's tools are used here only, never by the players.
+  shell:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the empty application
+        run: |
+          set -o pipefail; mkdir -p log
+          curl -sSfL --retry 3 -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.30.11/SDL2-2.30.11.tar.gz
+          echo "8b8d4aef2038533da814965220f88f77d60dfa0f32685f80ead65e501337da7f  sdl.tar.gz" | sha256sum -c
+          tar xzf sdl.tar.gz -C "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" > /dev/null || true
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" SDL2_SRC="$RUNNER_TEMP/SDL2-2.30.11" JAVA_HOME="$JAVA_HOME_17_X64"
+          bash android/build_apk.sh --shell "$PWD/shell.apk" 2>&1 | tee log/shell.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: shell, path: shell.apk, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: log-shell, path: log/*, if-no-files-found: ignore }
+  # The engine for a Mac: Metal and the other libraries of the system can only be linked with Apple's tools.
+  engine-mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+      - name: Every shader through Metal, without any game
+        run: |
+          set -o pipefail; mkdir -p log
+          export FFX_WEATHER_PPM="$PWD/log"; cd game; cargo test --locked --release -p ffx-engine --lib -- --ignored --nocapture --test-threads=1 2>&1 | tee ../log/metal.txt
+      - name: Build the engine
+        run: |
+          set -o pipefail
+          {
+            cargo build --locked --release --manifest-path tools/setup/app/Cargo.toml --bin openfayth-setup
+            cargo fetch --locked --manifest-path game/Cargo.toml
+            tools/setup/app/target/release/openfayth-setup --engine --target macos --source . --rust "$(rustc --print sysroot)" \
+              --cargo-home "${CARGO_HOME:-$HOME/.cargo}" --zig none --work "$RUNNER_TEMP/engine-macos" --out engines/macos
+            codesign -dv engines/macos/ffx-play; otool -L engines/macos/ffx-play; vtool -show-build engines/macos/ffx-play
+          } 2>&1 | tee log/engine-mac.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: engine-mac, path: engines, compression-level: 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: log-engine-mac, path: log/*, if-no-files-found: ignore }
+  # The engine for each other system, from the public sources only, compiled and linked as the setup does on a player's computer.
+  engines:
+    needs: engine-mac
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: engine-mac, path: engines }
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+          rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-linux-android
+      - name: Libraries for the window
+        run: sudo apt-get update -q && sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Build the engines
+        run: |
+          set -o pipefail; mkdir -p log release
+          (cd "$RUNNER_TEMP"
+           curl -sSfL --retry 3 -o zig.tar.xz https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+           echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  zig.tar.xz" | sha256sum -c
+           tar xf zig.tar.xz)
+          {
+            cargo build --locked --release --manifest-path tools/setup/app/Cargo.toml --bin openfayth-setup
+            cargo fetch --locked --manifest-path game/Cargo.toml
+            for t in windows linux handheld android; do
+              tools/setup/app/target/release/openfayth-setup --engine --target $t --source . --rust "$(rustc --print sysroot)" \
+                --cargo-home "${CARGO_HOME:-$HOME/.cargo}" --zig "$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" \
+                --work "$RUNNER_TEMP/engine-$t" --out "engines/$t"
+              rm -rf "$RUNNER_TEMP/engine-$t"
+            done
+            # Downloaded files lose the right to run.
+            chmod 755 engines/macos/ffx-play
+            for t in windows linux handheld android macos; do
+              program=$(ls "engines/$t" | grep -v '^engine\.txt$')
+              tar czf "release/engine-$t.tar.gz" -C "engines/$t" "$program" engine.txt
+              echo "$t $(sed -n 's/^interface=//p' "engines/$t/engine.txt") $(stat -c %s "release/engine-$t.tar.gz")" \
+                "$(sha256sum "release/engine-$t.tar.gz" | cut -d' ' -f1)" >> release/engines.txt
+            done
+            cat release/engines.txt
+          } 2>&1 | tee log/engines.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: engines, path: engines, compression-level: 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: program-engines, path: release/*, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: log-engines, path: log/*, if-no-files-found: ignore }
+  build:
+    needs: [shell, engines]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux-x86_64 }
+          - { os: windows-latest, name: windows-x86_64 }
+          - { os: macos-15, name: macos-aarch64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The sources go into the program as they are in the repository, also when packed on Windows.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+      - name: Libraries for the window
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Test and build
+        run: |
+          set -o pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/log"
+          # Windows: the C runtime inside the program, so that nothing has to be installed.
+          if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS="-C target-feature=+crt-static"; fi
+          cd tools/setup/app
+          {
+            cargo test --locked --release
+            cargo build --locked --release
+          } 2>&1 | tee "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+      - name: Link the Linux program against an old glibc, so that it starts on most distributions
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o zig.tar.xz https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  zig.tar.xz" | sha256sum -c
+          tar xf zig.tar.xz
+          # The program just built is itself the linker (see src/linker.rs).
+          cp "$GITHUB_WORKSPACE/tools/setup/app/target/release/openfayth-setup" openfayth-link
+          cd "$GITHUB_WORKSPACE/tools/setup/app"
+          OPENFAYTH_LINK=x86_64-linux-gnu.2.28 OPENFAYTH_ZIG="$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" \
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$RUNNER_TEMP/openfayth-link" CC="$RUNNER_TEMP/openfayth-link" \
+            cargo build --locked --release --target x86_64-unknown-linux-gnu --bin openfayth-setup \
+            2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+          cp target/x86_64-unknown-linux-gnu/release/openfayth-setup target/release/openfayth-setup
+          objdump -T target/release/openfayth-setup | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1 \
+            | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+      - uses: actions/download-artifact@v4
+        with: { name: shell, path: shell }
+      - uses: actions/download-artifact@v4
+        with: { name: engines, path: engines }
+      - name: Pack
+        run: |
+          set -o pipefail
+          E=""; if [ "$RUNNER_OS" = Windows ]; then E=.exe; fi
+          T=tools/setup/app/target/release; P=$T/openfayth-setup$E; O="out/OpenFayth-Setup$E"
+          # A Mac refuses a signed program with anything after it: the payload is a file of the application.
+          if [ "$RUNNER_OS" = macOS ]; then
+            A="out/OpenFayth Setup.app/Contents"; mkdir -p "$A/MacOS" "$A/Resources"
+            P="$RUNNER_TEMP/nothing"; : > "$P"; O="$A/Resources/payload.bin"
+          fi
+          $T/openfayth-pack$E --repo . --setup "$P" --host ${{ matrix.name }} \
+            --shell shell/shell.apk --engines engines --work "$RUNNER_TEMP/pack" --out "$O" 2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp $T/openfayth-setup "$A/MacOS/OpenFayth-Setup"
+            V=$(sed -n 's/^version = "\(.*\)"/\1/p' tools/setup/app/Cargo.toml | head -n 1)
+            sed -e "s/@VERSION@/$V/" -e 's/org.openfayth.game/org.openfayth.setup/' -e 's/>OpenFayth</>OpenFayth-Setup</' tools/setup/app/launchers/Info.plist > "$A/Info.plist"
+            plutil -lint "$A/Info.plist"
+            # Signed by nobody (no paid developer account), but whole.
+            codesign --force --sign - "out/OpenFayth Setup.app"; codesign --verify --strict --verbose "out/OpenFayth Setup.app"
+          fi
+          ls -l out | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+          rm -rf "$RUNNER_TEMP/pack"
+      - name: Build the game without a disc, with nothing but the packed program
+        run: |
+          set -o pipefail
+          E=""; OWN=linux; CLEAN=/nowhere
+          if [ "$RUNNER_OS" = Windows ]; then E=.exe; OWN=windows; CLEAN=/c/Windows/System32:/c/Windows; fi
+          P="./OpenFayth-Setup$E"
+          # A long path too: 1.2.3 failed there on Windows.
+          D="$RUNNER_TEMP/a folder with spaces é/and a name long enough to overflow a command line of Windows"; mkdir -p "$D"
+          if [ "$RUNNER_OS" = macOS ]; then OWN=macos; P="./OpenFayth Setup.app/Contents/MacOS/OpenFayth-Setup"; cp -R "out/OpenFayth Setup.app" "$D/"
+          else cp "out/OpenFayth-Setup$E" "$D/"; fi
+          cd "$D"
+          for target in $OWN handheld android; do
+            /usr/bin/env -u RUSTUP_HOME -u CARGO_HOME -u RUSTUP_TOOLCHAIN -u CC -u RUSTFLAGS PATH="$CLEAN" \
+              "$P" --build --stub --target $target --out "game $target" \
+              2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+            ls -l "game $target" | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+            test ! -d "game $target/work"
+            grep -q "^target=$target$" "game $target/game-code.txt"
+            # A second run over the same folder only replaces the engine.
+            /usr/bin/env -u RUSTUP_HOME -u CARGO_HOME -u RUSTUP_TOOLCHAIN -u CC -u RUSTFLAGS PATH="$CLEAN" OPENFAYTH_LANG=en \
+              "$P" --build --stub --target $target --out "game $target" > update.txt
+            cat update.txt | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+            grep -q "Updating the program" update.txt
+            if grep -q "Compiling" update.txt; then exit 1; fi
+          done
+          if [ "$RUNNER_OS" = Windows ]; then
+            test -f "game windows/OpenFayth.exe" -a -f "game windows/game_code.dll" -a -f "game windows/SDL2.dll" -a -f "game windows/openfayth.ini"
+          elif [ "$RUNNER_OS" = macOS ]; then
+            cd "game macos"; test -f OpenFayth.app/Contents/Info.plist -a -f openfayth.ini
+            { codesign -dv libgame_code.dylib; otool -L libgame_code.dylib
+              # A window, Metal inside it, and the library of the game: all that can be tried without a disc.
+              (sleep 2; screencapture -x "$GITHUB_WORKSPACE/log/screen.png") &
+              FFX_PLAY_SDL="$PWD/libSDL2.dylib" OpenFayth.app/Contents/MacOS/OpenFayth --display-test; wait
+            } 2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+            cd ..
+          else
+            test -x "game linux/OpenFayth" -a -f "game linux/libgame_code.so" -a -f "game linux/libSDL2-2.0.so.0" -a -f "game linux/openfayth.ini"
+          fi
+          test -f "game android/OpenFayth.apk"
+          # The names of the files are written as they are in an archive: no need for unzip, which failed on Windows.
+          grep -aoE 'lib/arm64-v8a/lib(main|game_code)\.so' "game android/OpenFayth.apk" | sort -u | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+          test "$(grep -aoE 'lib/arm64-v8a/lib(main|game_code)\.so' "game android/OpenFayth.apk" | sort -u | wc -l)" -eq 2
+          if [ "$RUNNER_OS" = Linux ]; then "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify -v "game android/OpenFayth.apk" | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"; fi
+          for f in ffx-play libgame_code.so; do
+            file "game handheld/$f" | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt" | grep -q aarch64
+          done
+      - name: Archive
+        run: |
+          # A download loses the right to run a file: the Linux program travels in an archive.
+          if [ "$RUNNER_OS" = Linux ]; then cd out && tar czf OpenFayth-Setup-linux-x86_64.tar.gz OpenFayth-Setup && rm OpenFayth-Setup
+          elif [ "$RUNNER_OS" = macOS ]; then cd out && ditto -c -k --keepParent "OpenFayth Setup.app" OpenFayth-Setup-macos-apple-silicon.zip && rm -r "OpenFayth Setup.app"
+          else mv out/OpenFayth-Setup.exe out/OpenFayth-Setup-windows-x86_64.exe; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: "program-${{ matrix.name }}", path: out/*, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "log-${{ matrix.name }}", path: log/* , if-no-files-found: ignore }
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "program-*", path: out, merge-multiple: true }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cat > notes.md <<'N'
+          One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed. No game data is included.
+
+          **New in 1.3.4**
+
+          - **Smoother motion** no longer drops back to 25 pictures per second when a battle begins, nor during some cutscene effects (first seen on the way to Sinspawn Ammes).
+
+          **New in 1.3.3**
+
+          - **Hold Select to open the menu**, anywhere, even in the middle of a battle: change a setting or make a save state before the big attack. A short press is still the game's own help. Start then Select is gone.
+          - **Captured monsters** (*Mods*): place by place, how many of each you have, and what is missing to unlock each creation of the Monster Arena.
+          - **Cheats**: Wakka's blitzball prizes (his reels and the Jupiter Sigil) are offered soon, and third place is enough to win them. Not played through yet: tell us how it goes. The Ability Points options are now under Cheats too.
+          - **NVIDIA cards on Linux**: the GPU usage is now read from NVIDIA's own library. We have no such card here: tell us if you still see a "?".
+          - **16:9**: in battle, the names of the party no longer drift away from their HP.
+          - After an update, the game shows once what is new.
+
+          **Already have 1.3.0 or later?** No need for the setup: the game offers this update by itself, in its menu. It takes a few seconds. (Linux handhelds: if yours says nothing in 1.3.0, use the setup one more time.)
+
+          **New in 1.3.2**: cheats (gil, invincible party, unlimited MP, overdrives, rare items, lightning bolts, butterflies, chocobo race), smoother sphere grid, Help tab, version shown in the menu.
+
+          **New in 1.3.1**: clearer menu, smoother logos and title screen that use the whole screen in 16:9, window that follows the format, the game asks where the disc image is when it is missing, Japanese voices and language files recognised under any name.
+
+          **New in 1.3.0**: one-click updates, piano notes of "To Zanarkand" that no longer play twice, steadier frame rate after a change of place, full screen remembered, separate settings for the strength and the HP of the enemies, real full screen on Android.
+
+          **Older versions**: run the new program and choose the same folder: your saves and settings are kept. This is the long build, one more time.
+
+          | Your computer | File |
+          |---|---|
+          | Windows 64-bit | `OpenFayth-Setup-windows-x86_64.exe` |
+          | Linux 64-bit | `OpenFayth-Setup-linux-x86_64.tar.gz` |
+
+          The files `engine-*.tar.gz` and `engines.txt` are for updates of a game already built: there is no need to download them.
+
+          1. Download the file (Linux: unpack it) and start the program.
+          2. Choose your disc image.
+          3. Choose where you want to play: Windows, Linux, a Linux handheld (ARM) or Android (APK).
+          4. Optional: add the Japanese voices and other text languages from your other disc images.
+          5. Click **Create my game**, wait, then click **Play**. Next time, open `OpenFayth.exe` (Windows) or `OpenFayth` (Linux) in the game's folder.
+
+          You need about 5 GB of free disk space and, preferably, 8 GB of memory. It takes a while.
+
+          The program is not signed. Windows: *More info*, then *Run anyway*. There is no Mac version.
+
+          The complete game has been built with it on Linux only; for Windows, handhelds and Android, GitHub's machines built a test version without any disc. Please report problems, with the file `setup-log.txt`. Never share the game it creates.
+          N
+          gh release create "$GITHUB_REF_NAME" out/* --latest --title "OpenFayth Setup ${GITHUB_REF_NAME#setup-v}" --notes-file notes.md
+  report:
+    needs: [shell, engine-mac, engines, build, release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "log-*", path: report, merge-multiple: true }
+      - name: Leave the result on the branch ci-report
+        run: |
+          mkdir -p report; cd report; for f in *.txt; do [ -f "$f" ] && tail -n 150 "$f" > t && mv t "$f"; done
+          echo "$GITHUB_REF_NAME build=${{ needs.build.result }} release=${{ needs.release.result }} run=$GITHUB_RUN_ID" > result.txt
+          git init -q -b ci-report; git add -A; git -c user.name=ci -c user.email=ci commit -qm "$GITHUB_REF_NAME"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-report

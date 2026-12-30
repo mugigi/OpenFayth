@@ -176,7 +176,14 @@ const LIFE_DURATION: u64 = 300;
 /// Same thing as long as the map stays the same: an actor that leaves the screen and comes back is not rebuilt.
 const DURATION_ON_MAP: u64 = 4500;
 /// Memory of the texture arrays beyond which the least recent ones go.
-const ARRAYS_MAX: u64 = 48 << 20;
+const ARRAYS_MAX: u64 = 32 << 20;
+/// Memory of the decoded textures beyond which the least recent ones go. The eyes, the brows and the mouth of a face move
+/// separately: every mix of them is a whole texture, and a long scene shows hundreds.
+const TEXTURES_MAX: u64 = 32 << 20;
+/// With a texture pack, a texture that comes back is read from the disk again: more are kept.
+const TEXTURES_MAX_PACK: u64 = 256 << 20;
+/// Pictures during which a texture is never freed for lack of room: the engine may still be drawing it.
+const RECENT: u64 = 30;
 
 // ------------------------------------------------------------------ RAM reads
 
@@ -407,7 +414,8 @@ pub struct TrackingCharacters {
     /// (actor, model) already prepared off the screen.
     planned: HashSet<(u32, u32)>,
     models: HashMap<u32, ModelTracking>,
-    textures: HashMap<u64, (u32, u64)>,
+    /// Key -> (number, last picture that used it, memory once decoded).
+    textures: HashMap<u64, (u32, u64, u64)>,
     refuses: HashSet<(u32, u64)>,
     /// Last texture read per (model, material): kept when its send is no longer readable.
     last_value: HashMap<(u32, u8), u64>,
@@ -739,6 +747,15 @@ fn source_reflection(ram: &[u8]) -> Option<SourceTexture<'_>> {
     })
 }
 
+/// Textures to free, least recent first, to come back under `max` bytes.
+fn too_many(textures: &HashMap<u64, (u32, u64, u64)>, max: u64, image: u64) -> Vec<u64> {
+    let mut total: u64 = textures.values().map(|t| t.2).sum();
+    if total <= max { return Vec::new(); }
+    let mut old: Vec<_> = textures.iter().filter(|(_, t)| image - t.1 >= RECENT).map(|(k, t)| (t.1, t.0, *k, t.2)).collect();
+    old.sort_unstable();
+    old.into_iter().take_while(|t| { let go = total > max; if go { total -= t.3; } go }).map(|t| t.2).collect()
+}
+
 /// Identity of a texture: register, whole palette and one row of texels out of 4 (eyes, mouth).
 fn texture_key(s: &SourceTexture) -> u64 {
     let t = &s.tex0;
@@ -965,7 +982,7 @@ pub fn reading(ram: &[u8], tracking: &mut TrackingCharacters) -> CharactersState
             if let Some(t) = tracking.textures.get_mut(&key_value) { t.1 = image; return t.0; }
             tracking.last_id += 1;
             state_value.textures_new.push((tracking.last_id, source.to_owned_raw()));
-            tracking.textures.insert(key_value, (tracking.last_id, image));
+            tracking.textures.insert(key_value, (tracking.last_id, image, 4 * (source.tex0.width_value * source.tex0.height_value) as u64));
             tracking.last_id
         }).collect::<Vec<u32>>();
         if planned_value {
@@ -999,6 +1016,8 @@ pub fn reading(ram: &[u8], tracking: &mut TrackingCharacters) -> CharactersState
     let useful = |vu: u64| image - vu < if vu >= input { DURATION_ON_MAP } else { LIFE_DURATION };
     tracking.models.retain(|_, s| { let guard_value = useful(s.vu); if !guard_value { state_value.models_freed.push(s.id); } guard_value });
     tracking.textures.retain(|_, t| { let guard_value = useful(t.1); if !guard_value { state_value.textures_freed.push(t.0); } guard_value });
+    let max = if ffx_packs::active_value().is_some() { TEXTURES_MAX_PACK } else { TEXTURES_MAX };
+    for key in too_many(&tracking.textures, max, image) { if let Some(t) = tracking.textures.remove(&key) { state_value.textures_freed.push(t.0); } }
     let textures = &tracking.textures;
     tracking.last_value.retain(|_, c| textures.contains_key(c));
     let models = &tracking.models;
@@ -1573,6 +1592,13 @@ impl CharacterGpu {
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
     }
 
+    /// For the log: models, decoded textures and texture arrays held, with the memory of the last two in MB.
+    pub fn memory(&self) -> String {
+        let decoded: usize = self.textures.values().map(|t| t.rgba.len()).sum();
+        let arrays: u64 = self.arrays.values().map(|t| t.bytes_value).sum();
+        format!("models={} textures={}/{}MB arrays={}/{}MB", self.models.len(), self.textures.len(), decoded >> 20, self.arrays.len(), arrays >> 20)
+    }
+
     /// Engine thread: sends the new items and the pose of the image.
     pub fn prepare(&mut self, m: &Engine, state_value: &CharactersState) {
         self.image += 1;
@@ -1648,7 +1674,7 @@ impl CharacterGpu {
         let mut total: u64 = self.arrays.values().map(|t| t.bytes_value).sum();
         while total > ARRAYS_MAX {
             let Some((key_value, vu, bytes_value)) = self.arrays.iter().map(|(k, t)| (k, t.vu, t.bytes_value)).min_by_key(|t| t.1) else { break };
-            if self.image - vu < LIFE_DURATION { break; }
+            if self.image - vu < RECENT { break; }
             total -= bytes_value;
             let key_value = key_value.clone();
             self.arrays.remove(&key_value);
@@ -1832,6 +1858,15 @@ fn write_pose(data_value: &mut Vec<u8>, alignment_value: usize, places: &mut Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn textures_stay_under_the_limit() {
+        // (number, last use, bytes): 4 textures of 10 bytes, the last one just used.
+        let t: std::collections::HashMap<u64, (u32, u64, u64)> = [(1, (1, 5, 10)), (2, (2, 3, 10)), (3, (3, 60, 10)), (4, (4, 99, 10))].into();
+        assert!(super::too_many(&t, 40, 100).is_empty());
+        assert_eq!(super::too_many(&t, 25, 100), [2, 1]);
+        assert_eq!(super::too_many(&t, 0, 100), [2, 1, 3], "what is on the screen stays, whatever the limit");
+    }
+
     use super::*;
 
     /// Apply_Envelope: one reserve per frame (requested), the immediate and the permanent always; flags consumed.

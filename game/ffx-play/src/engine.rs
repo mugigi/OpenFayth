@@ -1025,6 +1025,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let with_effects = c.and_then(|c| c.textures.as_ref()).map(|t| effects_layer.prepare(&engine_value, t, &d.state_value.sprites, SCREEN)).is_some();
         let with_halos = d.state_value.scene_3d && !d.state_value.halos.is_empty() && c.and_then(|c| c.textures.as_ref())
             .is_some_and(|t| halos_layer.get_or_insert_with(|| weather::HalosLayer::new_data(&engine_value)).prepare(&engine_value, t, &d.state_value.halos, SCREEN) > 0);
+        let module = d.state_value.textures_sorts.is_some().then(std::time::Instant::now);
         if let Some(mut t) = d.state_value.textures_sorts.take() {
             if let Some((file_value, markers)) = t.a_restore.take() {
                 let resumed = iso.read_data(file_value).is_ok_and(|m| t.restore(&m, &markers));
@@ -1047,6 +1048,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                 if let Some(r) = &mut rolls_layer { r.forget_image(tex0); }
             }
         }
+        if let (Some(m), true) = (module, std::env::var_os("FFX_ENGINE_LOG").is_some()) { eprintln!("ENGINE effect module vbl {} ready in {:.1} ms", d.vbl, m.elapsed().as_secs_f64() * 1e3); }
         // Blur of the combat effects: they redraw the picture displayed on the previous turn.
         let blur_spells = d.state_value.sorts.iter().any(|s| s.tex0 == effects::TEX0_PREVIOUS);
         if let Some(shown_data) = d.state_value.photo_effects { eprintln!("ENGINE effect snapshot vbl {} shown={shown_data}", d.vbl); }
@@ -1308,6 +1310,9 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         cpu += t.elapsed();
         images += 1;
         // About every 20 s: enough to judge the speed of the engine in the user's log.
+        if images % 500 == 0 && std::env::var_os("FFX_ENGINE_LOG").is_some() {
+            eprintln!("ENGINE memory vbl={} {} {} sent={}", d.vbl, characters_value.memory(), textures_sorts.as_ref().map_or(String::new(), |t| t.memory()), spells_layer.sent());
+        }
         if images % 500 == 0 { eprintln!("ENGINE frames={images} skipped={} cpu_per_frame={:.2}ms", progress.skipped.load(Ordering::Relaxed), cpu.as_secs_f64() * 1e3 / images as f64); }
         if let Some(f) = d.ppm {
             write_screen(&engine_value, &mut filters, final_value, post.widen, f);
@@ -1473,6 +1478,11 @@ impl<'a> NextValue<'a> {
             join_value = (!p.isolated && !isolated && joinable(&p.image.state_value, &image.state_value) && !analyse.cutoff).then_some(analyse.skipped_value);
             let target_value = (image.vbl - p.image.vbl).min(3) as f64 + 0.25;
             self.lag += 0.25 * (target_value - self.lag);
+        }
+        if join_value.is_none() && std::env::var_os("FFX_ENGINE_LOG").is_some() {
+            if let Some(p) = self.steps_value.back() {
+                eprintln!("ENGINE smoothness: nothing between {} and {}: {} joinable={}", p.image.vbl, image.vbl, why.unwrap_or("cut"), joinable(&p.image.state_value, &image.state_value));
+            }
         }
         self.note_alone(why.unwrap_or(if join_value.is_none() { "cut" } else { "" }));
         let now_value = self.now_value();

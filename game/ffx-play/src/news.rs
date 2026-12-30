@@ -26,7 +26,11 @@ fn versions(keyboard: bool) -> Vec<(&'static str, Vec<String>)> {
     }
     let smooth = pick(["Fluidité : elle ne se coupe plus au début des combats.", "Smoother motion no longer stops when a battle begins.", "Die flüssigere Bewegung setzt zu Beginn eines Kampfes nicht mehr aus.",
         "La fluidità non si interrompe più all'inizio delle battaglie.", "La fluidez ya no se corta al empezar un combate."]).to_string();
-    vec![("1.3.4", vec![smooth]), ("1.3.3", v)]
+    let last = vec![
+        pick(["Interface : importe tes sauvegardes de PCSX2, Steam, PS3, PS Vita ou Switch.", "Interface: import your saves from PCSX2, Steam, PS3, PS Vita or Switch.", "Anzeige: Importiere deine Spielstände von PCSX2, Steam, PS3, PS Vita oder Switch.", "Interfaccia: importa i tuoi salvataggi da PCSX2, Steam, PS3, PS Vita o Switch.", "Interfaz: importa tus partidas de PCSX2, Steam, PS3, PS Vita o Switch."]).to_string(),
+        pick(["Beaucoup moins de mémoire utilisée pendant les longs combats.", "Much less memory used in long battles.", "Deutlich weniger Speicherverbrauch in langen Kämpfen.", "Molta meno memoria usata nelle battaglie lunghe.", "Mucha menos memoria usada en los combates largos."]).to_string(),
+        pick(["Fluidité : le premier sort d'un combat ne la fait plus baisser.", "Smoother motion no longer drops at the first spell of a battle.", "Die flüssigere Bewegung bricht beim ersten Zauber eines Kampfes nicht mehr ein.", "La fluidità non cala più al primo incantesimo di una battaglia.", "La fluidez ya no baja con el primer hechizo de un combate."]).to_string()];
+    vec![("1.3.5", last), ("1.3.4", vec![smooth]), ("1.3.3", v)]
 }
 
 /// Whether a player who last saw the news of `seen` has something to read.

@@ -382,7 +382,8 @@ pub const UNLIMITED: u32 = 1000;
 /// often. Nothing is timed on the graphics card: only what has really been shown counts.
 pub struct LevelStep { request_value: u32, /** Screen: no point going beyond. */ ceiling: u32, /** 0: game images alone. */ rank: usize, start_data: f64, last_data: f64, done_value: u32, skipped: u32,
     /** Step too heavy, instant of the next attempt, waiting. */ refusal: Option<(usize, f64, f64)>,
-    /** The scene has just changed: until then, a lost image is the loading, not the card. */ calm: f64, /** When the step was reached. */ since: f64 }
+    /** The scene has just changed: until then, a lost image is the loading, not the card. */ calm: f64, /** When the step was reached. */ since: f64,
+    /** Last hiccup forgiven. */ forgiven: f64 }
 
 const LEVEL_STEPS: [u32; 13] = [0, 30, 60, 90, 120, 144, 165, 200, 250, 330, 500, 700, UNLIMITED];
 /// Wait before retrying a step that is too heavy, in seconds: doubled at each failure.
@@ -390,9 +391,13 @@ const WAIT: [f64; 2] = [1.0, 64.0];
 /// Seconds without judging the card after a change of scene; seconds a step must hold for its past failures to be forgotten.
 const CALM: f64 = 1.0;
 const HELD: f64 = 10.0;
+/// A step held for this long forgives one hiccup (the first picture of a spell), then judges again after a short pause: only a
+/// card that keeps falling behind loses the step. In seconds.
+const PROVEN: f64 = 3.0;
+const PAUSE: f64 = 0.3;
 
 impl LevelStep {
-    pub fn new_value(ceiling: u32) -> LevelStep { LevelStep { request_value: 0, ceiling, rank: 0, start_data: 0.0, last_data: f64::MIN, done_value: 0, skipped: 0, refusal: None, calm: f64::MIN, since: 0.0 } }
+    pub fn new_value(ceiling: u32) -> LevelStep { LevelStep { request_value: 0, ceiling, rank: 0, start_data: 0.0, last_data: f64::MIN, done_value: 0, skipped: 0, refusal: None, calm: f64::MIN, since: 0.0, forgiven: f64::MIN } }
 
     /// Another rate requested, or another place: the past failures no longer say anything.
     pub fn request_value(&mut self, pace: u32, new_place: bool) {
@@ -421,6 +426,10 @@ impl LevelStep {
         }
         let lost = skipped != self.skipped;
         let slow = duration >= 0.5 && ((self.done_value - 1) as f64) < 0.9 * duration * self.pace() as f64;
+        if self.rank > 0 && (lost || slow) && t - self.since >= PROVEN && t - self.forgiven >= PROVEN {
+            (self.start_data, self.done_value, self.skipped, self.forgiven, self.calm) = (t, 1, skipped, t, t + PAUSE);
+            return false;
+        }
         if self.rank > 0 && (lost || slow) {
             let wait_value = self.refusal.filter(|r| r.0 == self.rank && t - self.since < HELD).map_or(WAIT[0], |r| (r.2 * 2.0).min(WAIT[1]));
             self.refusal = Some((self.rank, t + wait_value, wait_value));
@@ -488,10 +497,17 @@ mod tests {
             if t > 10.0 && p.pace() < 60 { low += step; }
         }
         assert!(low < 0.1, "{low} s below the requested rate");
-        // One hiccup outside a loading: back within about two seconds.
-        let hiccup = t;
-        lost += 1;
+        // One hiccup outside a loading (a spell appears): the rate stays.
+        t += 0.12;
+        lost += 2;
         p.shown_value(t, lost);
+        assert_eq!(p.pace(), 60);
+        for _ in 0..240 { t += 1.0 / 60.0; p.shown_value(t, lost); assert_eq!(p.pace(), 60); }
+        // The card really falls behind: the step goes within a second, then comes back once it can.
+        let late = t;
+        while p.pace() == 60 { t += 1.0 / 40.0; p.shown_value(t, lost); }
+        assert!(t - late < 1.5, "{} s", t - late);
+        let hiccup = t;
         while p.pace() < 60 { t += 1.0 / p.pace().max(25) as f64; p.shown_value(t, lost); }
         assert!(t - hiccup < 2.5, "{} s", t - hiccup);
     }

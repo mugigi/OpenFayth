@@ -6,7 +6,7 @@
 use std::sync::OnceLock;
 
 /// Version of these sources: the one of OpenFayth Setup (see its test).
-pub const VERSION: &str = "1.3.4";
+pub const VERSION: &str = "1.3.5";
 /// Redirects to `.../releases/tag/setup-v<version>`.
 pub const PAGE: &str = "https://github.com/mugigi/OpenFayth/releases/latest";
 

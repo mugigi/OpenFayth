@@ -1,4 +1,4 @@
-# Builds OpenFayth Setup (one program that compiles the game on the player's computer) for Windows, Linux and macOS and
+# Builds OpenFayth Setup (one program that compiles the game on the player's computer) for Windows and Linux and
 # publishes it as a release, on a tag "setup-v*". The program holds the engine already compiled for each system, the
 # sources of the game code library, Rust, Zig and SDL2: no game code and no game data. It is proved by building with
 # it, without a disc, with nothing else in the PATH. Each engine is also published alone (engine-*.tar.gz, engines.txt).
@@ -7,8 +7,6 @@ name: Setup
 on:
   push:
     tags: ["setup-v*"]
-    # Trial of the Mac version: everything but the release.
-    branches: [macos-test]
 permissions:
   contents: write
 env:
@@ -36,40 +34,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: log-shell, path: log/*, if-no-files-found: ignore }
-  # The engine for a Mac: Metal and the other libraries of the system can only be linked with Apple's tools.
-  engine-mac:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust
-        run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
-      - name: Every shader through Metal, without any game
-        run: |
-          set -o pipefail; mkdir -p log
-          export FFX_WEATHER_PPM="$PWD/log"; cd game; cargo test --locked --release -p ffx-engine --lib -- --ignored --nocapture --test-threads=1 2>&1 | tee ../log/metal.txt
-      - name: Build the engine
-        run: |
-          set -o pipefail
-          {
-            cargo build --locked --release --manifest-path tools/setup/app/Cargo.toml --bin openfayth-setup
-            cargo fetch --locked --manifest-path game/Cargo.toml
-            tools/setup/app/target/release/openfayth-setup --engine --target macos --source . --rust "$(rustc --print sysroot)" \
-              --cargo-home "${CARGO_HOME:-$HOME/.cargo}" --zig none --work "$RUNNER_TEMP/engine-macos" --out engines/macos
-            codesign -dv engines/macos/ffx-play; otool -L engines/macos/ffx-play; vtool -show-build engines/macos/ffx-play
-          } 2>&1 | tee log/engine-mac.txt
-      - uses: actions/upload-artifact@v4
-        with: { name: engine-mac, path: engines, compression-level: 1 }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: log-engine-mac, path: log/*, if-no-files-found: ignore }
-  # The engine for each other system, from the public sources only, compiled and linked as the setup does on a player's computer.
+  # The engine for each system, from the public sources only, compiled and linked as the setup does on a player's computer.
   engines:
-    needs: engine-mac
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: engine-mac, path: engines }
       - name: Install Rust
         run: |
           rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
@@ -90,15 +59,11 @@ jobs:
               tools/setup/app/target/release/openfayth-setup --engine --target $t --source . --rust "$(rustc --print sysroot)" \
                 --cargo-home "${CARGO_HOME:-$HOME/.cargo}" --zig "$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" \
                 --work "$RUNNER_TEMP/engine-$t" --out "engines/$t"
-              rm -rf "$RUNNER_TEMP/engine-$t"
-            done
-            # Downloaded files lose the right to run.
-            chmod 755 engines/macos/ffx-play
-            for t in windows linux handheld android macos; do
               program=$(ls "engines/$t" | grep -v '^engine\.txt$')
               tar czf "release/engine-$t.tar.gz" -C "engines/$t" "$program" engine.txt
               echo "$t $(sed -n 's/^interface=//p' "engines/$t/engine.txt") $(stat -c %s "release/engine-$t.tar.gz")" \
                 "$(sha256sum "release/engine-$t.tar.gz" | cut -d' ' -f1)" >> release/engines.txt
+              rm -rf "$RUNNER_TEMP/engine-$t"
             done
             cat release/engines.txt
           } 2>&1 | tee log/engines.txt
@@ -117,7 +82,6 @@ jobs:
         include:
           - { os: ubuntu-22.04, name: linux-x86_64 }
           - { os: windows-latest, name: windows-x86_64 }
-          - { os: macos-26, name: macos-aarch64 }
     runs-on: ${{ matrix.os }}
     steps:
       # The sources go into the program as they are in the repository, also when packed on Windows.
@@ -165,22 +129,9 @@ jobs:
         run: |
           set -o pipefail
           E=""; if [ "$RUNNER_OS" = Windows ]; then E=.exe; fi
-          T=tools/setup/app/target/release; P=$T/openfayth-setup$E; O="out/OpenFayth-Setup$E"
-          # A Mac refuses a signed program with anything after it: the payload is a file of the application.
-          if [ "$RUNNER_OS" = macOS ]; then
-            A="out/OpenFayth Setup.app/Contents"; mkdir -p "$A/MacOS" "$A/Resources"
-            P="$RUNNER_TEMP/nothing"; : > "$P"; O="$A/Resources/payload.bin"
-          fi
-          $T/openfayth-pack$E --repo . --setup "$P" --host ${{ matrix.name }} \
-            --shell shell/shell.apk --engines engines --work "$RUNNER_TEMP/pack" --out "$O" 2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
-          if [ "$RUNNER_OS" = macOS ]; then
-            cp $T/openfayth-setup "$A/MacOS/OpenFayth-Setup"
-            V=$(sed -n 's/^version = "\(.*\)"/\1/p' tools/setup/app/Cargo.toml | head -n 1)
-            sed -e "s/@VERSION@/$V/" -e 's/org.openfayth.game/org.openfayth.setup/' -e 's/>OpenFayth</>OpenFayth-Setup</' tools/setup/app/launchers/Info.plist > "$A/Info.plist"
-            plutil -lint "$A/Info.plist"
-            # Signed by nobody (no paid developer account), but whole.
-            codesign --force --sign - "out/OpenFayth Setup.app"; codesign --verify --strict --verbose "out/OpenFayth Setup.app"
-          fi
+          T=tools/setup/app/target/release
+          $T/openfayth-pack$E --repo . --setup $T/openfayth-setup$E --host ${{ matrix.name }} \
+            --shell shell/shell.apk --engines engines --work "$RUNNER_TEMP/pack" --out "out/OpenFayth-Setup$E" 2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
           ls -l out | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
           rm -rf "$RUNNER_TEMP/pack"
       - name: Build the game without a disc, with nothing but the packed program
@@ -188,36 +139,24 @@ jobs:
           set -o pipefail
           E=""; OWN=linux; CLEAN=/nowhere
           if [ "$RUNNER_OS" = Windows ]; then E=.exe; OWN=windows; CLEAN=/c/Windows/System32:/c/Windows; fi
-          P="./OpenFayth-Setup$E"
           # A long path too: 1.2.3 failed there on Windows.
-          D="$RUNNER_TEMP/a folder with spaces é/and a name long enough to overflow a command line of Windows"; mkdir -p "$D"
-          if [ "$RUNNER_OS" = macOS ]; then OWN=macos; P="./OpenFayth Setup.app/Contents/MacOS/OpenFayth-Setup"; cp -R "out/OpenFayth Setup.app" "$D/"
-          else cp "out/OpenFayth-Setup$E" "$D/"; fi
-          cd "$D"
+          D="$RUNNER_TEMP/a folder with spaces é/and a name long enough to overflow a command line of Windows"; mkdir -p "$D"; cp "out/OpenFayth-Setup$E" "$D/"; cd "$D"
           for target in $OWN handheld android; do
             /usr/bin/env -u RUSTUP_HOME -u CARGO_HOME -u RUSTUP_TOOLCHAIN -u CC -u RUSTFLAGS PATH="$CLEAN" \
-              "$P" --build --stub --target $target --out "game $target" \
+              "./OpenFayth-Setup$E" --build --stub --target $target --out "game $target" \
               2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
             ls -l "game $target" | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
             test ! -d "game $target/work"
             grep -q "^target=$target$" "game $target/game-code.txt"
             # A second run over the same folder only replaces the engine.
             /usr/bin/env -u RUSTUP_HOME -u CARGO_HOME -u RUSTUP_TOOLCHAIN -u CC -u RUSTFLAGS PATH="$CLEAN" OPENFAYTH_LANG=en \
-              "$P" --build --stub --target $target --out "game $target" > update.txt
+              "./OpenFayth-Setup$E" --build --stub --target $target --out "game $target" > update.txt
             cat update.txt | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
             grep -q "Updating the program" update.txt
             if grep -q "Compiling" update.txt; then exit 1; fi
           done
           if [ "$RUNNER_OS" = Windows ]; then
             test -f "game windows/OpenFayth.exe" -a -f "game windows/game_code.dll" -a -f "game windows/SDL2.dll" -a -f "game windows/openfayth.ini"
-          elif [ "$RUNNER_OS" = macOS ]; then
-            cd "game macos"; test -f OpenFayth.app/Contents/Info.plist -a -f openfayth.ini
-            { codesign -dv libgame_code.dylib; otool -L libgame_code.dylib
-              # A window, Metal inside it, and the library of the game: all that can be tried without a disc.
-              (sleep 2; screencapture -x "$GITHUB_WORKSPACE/log/screen.png") &
-              FFX_PLAY_SDL="$PWD/libSDL2.dylib" OpenFayth.app/Contents/MacOS/OpenFayth --display-test; wait
-            } 2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
-            cd ..
           else
             test -x "game linux/OpenFayth" -a -f "game linux/libgame_code.so" -a -f "game linux/libSDL2-2.0.so.0" -a -f "game linux/openfayth.ini"
           fi
@@ -233,7 +172,6 @@ jobs:
         run: |
           # A download loses the right to run a file: the Linux program travels in an archive.
           if [ "$RUNNER_OS" = Linux ]; then cd out && tar czf OpenFayth-Setup-linux-x86_64.tar.gz OpenFayth-Setup && rm OpenFayth-Setup
-          elif [ "$RUNNER_OS" = macOS ]; then cd out && ditto -c -k --keepParent "OpenFayth Setup.app" OpenFayth-Setup-macos-apple-silicon.zip && rm -r "OpenFayth Setup.app"
           else mv out/OpenFayth-Setup.exe out/OpenFayth-Setup-windows-x86_64.exe; fi
       - uses: actions/upload-artifact@v4
         with: { name: "program-${{ matrix.name }}", path: out/*, compression-level: 0 }
@@ -253,6 +191,12 @@ jobs:
         run: |
           cat > notes.md <<'N'
           One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed. No game data is included.
+
+          **New in 1.3.5**
+
+          - **Import a save** (menu, *Interface*): PCSX2, ARMSX2 and NetherSX2 memory cards, single saves, Steam, Switch, PS3 and PS Vita saves (decrypted), and the progress inside a PCSX2 save state.
+          - **Much less memory** in long scenes and battles: during the first boss, about 450 MB instead of 800 MB. This matters most on handhelds with 1 GB.
+          - **Smoother motion**: one short hiccup, such as the first picture of a spell, no longer lowers the frame rate.
 
           **New in 1.3.4**
 
@@ -298,7 +242,7 @@ jobs:
           N
           gh release create "$GITHUB_REF_NAME" out/* --latest --title "OpenFayth Setup ${GITHUB_REF_NAME#setup-v}" --notes-file notes.md
   report:
-    needs: [shell, engine-mac, engines, build, release]
+    needs: [shell, engines, build, release]
     if: always()
     runs-on: ubuntu-latest
     steps:
