@@ -416,12 +416,17 @@ mod trials {
     }
 
     fn engine_value() -> Engine {
+        #[cfg(not(target_os = "linux"))]
+        return Engine::new_value(false).unwrap();
+        #[cfg(target_os = "linux")]
         if std::env::var_os("FFX_GLES").is_none() { return Engine::new_value(false).unwrap(); }
         // As on the console (SDL): OpenGL ES 3 context created separately. `Engine::new_value` takes the desktop OpenGL on PC.
+        #[cfg(target_os = "linux")]
         unsafe { context_es() }
     }
 
     /// EGL context without a screen, OpenGL ES 3.0, current on this thread (kept until the end of the test).
+    #[cfg(target_os = "linux")]
     unsafe fn context_es() -> Engine {
         use std::ffi::{c_char, c_void, CStr};
         unsafe extern "C" { fn dlopen(name_value: *const c_char, mode: i32) -> *mut c_void; fn dlsym(h: *mut c_void, name_value: *const c_char) -> *mut c_void; }

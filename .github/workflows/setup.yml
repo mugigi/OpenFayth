@@ -46,7 +46,7 @@ jobs:
       - name: Every shader through Metal, without any game
         run: |
           set -o pipefail; mkdir -p log
-          cd game; cargo test --locked --release -p ffx-engine --lib -- --ignored --nocapture --test-threads=1 2>&1 | tee ../log/metal.txt
+          export FFX_WEATHER_PPM="$PWD/log"; cd game; cargo test --locked --release -p ffx-engine --lib -- --ignored --nocapture --test-threads=1 2>&1 | tee ../log/metal.txt
       - name: Build the engine
         run: |
           set -o pipefail
