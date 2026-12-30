@@ -12,7 +12,7 @@ use openfayth_setup::{app, extras, linker, text};
 
 const USAGE: &str = "usage: openfayth-setup [disc image] [optional disc image]...
        openfayth-setup --check <image>
-       openfayth-setup --build <image> --target <windows|linux|handheld|android> --out <folder>
+       openfayth-setup --build <image> --target <windows|linux|macos|handheld|android> --out <folder>
                        [--work <folder>] [--jobs N] [--copy-disc [--split]] [--extra <image>]... [--keep-logs]
        openfayth-setup --extras-only --extra <image>... --target <...> --out <folder of the game>
        openfayth-setup --build --stub --target <...> --out <folder>   (test build without a disc)

@@ -32,6 +32,8 @@ pub enum Target {
     Linux,
     Handheld,
     Android,
+    /// Apple silicon.
+    Mac,
 }
 
 impl Target {
@@ -41,6 +43,7 @@ impl Target {
             "linux" => Some(Target::Linux),
             "handheld" => Some(Target::Handheld),
             "android" => Some(Target::Android),
+            "macos" => Some(Target::Mac),
             _ => None,
         }
     }
@@ -49,6 +52,8 @@ impl Target {
     pub fn here() -> Target {
         if cfg!(windows) {
             Target::Windows
+        } else if cfg!(target_os = "macos") {
+            Target::Mac
         } else if cfg!(target_arch = "aarch64") {
             Target::Handheld
         } else {
@@ -62,6 +67,7 @@ impl Target {
             Target::Linux => "linux",
             Target::Handheld => "handheld",
             Target::Android => "android",
+            Target::Mac => "macos",
         }
     }
 
@@ -69,6 +75,7 @@ impl Target {
     pub fn library(self) -> &'static str {
         match self {
             Target::Windows => "game_code.dll",
+            Target::Mac => "libgame_code.dylib",
             _ => "libgame_code.so",
         }
     }
@@ -79,6 +86,7 @@ impl Target {
             Target::Linux => "x86_64-unknown-linux-gnu",
             Target::Handheld => "aarch64-unknown-linux-gnu",
             Target::Android => "aarch64-linux-android",
+            Target::Mac => "aarch64-apple-darwin",
         }
     }
 
@@ -89,6 +97,7 @@ impl Target {
             Target::Handheld => "aarch64-linux-gnu.2.28",
             // Known to the linker mode only (`linker::android_libraries`).
             Target::Android => "aarch64-linux-android",
+            Target::Mac => "aarch64-macos.11.0",
         }
     }
 
@@ -176,7 +185,17 @@ fn total_memory() -> Option<u64> {
     (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.total)
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+fn total_memory() -> Option<u64> {
+    extern "C" {
+        fn sysctlbyname(name: *const std::ffi::c_char, old: *mut u64, size: *mut usize, new: *mut std::ffi::c_void, new_size: usize) -> i32;
+    }
+    let (mut bytes, mut size) = (0u64, 8usize);
+    // SAFETY: a constant name; the value is written in `bytes`, whose size is given.
+    (unsafe { sysctlbyname(c"hw.memsize".as_ptr(), &mut bytes, &mut size, std::ptr::null_mut(), 0) } == 0).then_some(bytes)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn total_memory() -> Option<u64> {
     None
 }
@@ -358,7 +377,7 @@ fn unpack(job: &Job, quick: bool, cancel: &AtomicBool, progress: &mut dyn FnMut(
     if let Some(folder) = std::env::var_os("OPENFAYTH_PAYLOAD_DIR") {
         return Ok((std::path::absolute(folder).map_err(fail)?, None));
     }
-    let program = std::env::current_exe().map_err(fail)?;
+    let program = payload::own_file().map_err(fail)?;
     let trailer = payload::trailer(&program).map_err(fail)?.ok_or(Failure::NotPacked)?;
     let folder = job.work.join(if quick { "q" } else { "p" });
     let stamp = job.work.join("unpacked.txt");
@@ -383,7 +402,8 @@ fn unpack(job: &Job, quick: bool, cancel: &AtomicBool, progress: &mut dyn FnMut(
             fs::write(&stamp, trailer.name()).map_err(fail)?;
         }
     }
-    Ok((folder, Some(trailer.offset)))
+    // On a Mac the payload is a file of its own: the program is whole.
+    Ok((folder, Some(trailer.offset).filter(|&size| size > 0)))
 }
 
 fn translate(job: &Job, source: &Path, log: &mut File, progress: &mut dyn FnMut(Stage)) -> Result<(), Failure> {
@@ -414,6 +434,8 @@ struct Tools {
     cargo_home: PathBuf,
     linker: PathBuf,
     zig: PathBuf,
+    /// The engine for a Mac uses Apple's own libraries (Metal), which only Apple's tools can link: releases are made with them.
+    apple: bool,
 }
 
 /// Cargo with nothing of the user's environment or configuration.
@@ -430,6 +452,9 @@ fn cargo(job: &Job, tools: &Tools, manifest: &Path, what: &[&str]) -> Command {
     let mut path = vec![tools.rust.join("bin")];
     if let Some(root) = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) {
         path.push(Path::new(&root).join("System32"));
+    }
+    if tools.apple {
+        path.push("/usr/bin".into());
     }
     c.env("PATH", std::env::join_paths(path).unwrap_or_default());
     let folder = |name: &str| job.work.join(name);
@@ -453,12 +478,24 @@ fn cargo(job: &Job, tools: &Tools, manifest: &Path, what: &[&str]) -> Command {
         c.env(format!("CARGO_TARGET_{name}_LINKER"), &tools.linker);
     }
     // These flags reach the chosen system only, never the programs that run during the build (`--target` is given).
-    let mut flags = vec![format!("-Clink-arg={}{}", linker::TARGET_MARKER, job.target.zig())];
+    let mut flags = if tools.apple { Vec::new() } else { vec![format!("-Clink-arg={}{}", linker::TARGET_MARKER, job.target.zig())] };
     match job.target {
         Target::Handheld => flags.push("-Ctarget-cpu=cortex-a53".into()),
         Target::Windows => flags.push(format!("-Cdlltool={}", tools.linker.display())),
         Target::Linux => {}
         Target::Android => flags.push("-Clinker-flavor=gcc".into()),
+        Target::Mac => {}
+    }
+    if job.target == Target::Mac {
+        // The signature that the linker writes must stay the last thing done to the file.
+        c.env("CARGO_PROFILE_RELEASE_STRIP", "none");
+    }
+    if host == Target::Mac || job.target == Target::Mac {
+        // Zig brings what it links with. Without this, rustc looks for Apple's developer tools, and macOS offers to install them.
+        c.env("MACOSX_DEPLOYMENT_TARGET", "11.0");
+        if !tools.apple {
+            c.env("SDKROOT", folder("home"));
+        }
     }
     c.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     // Started from the root of the drive: a configuration file in a folder above the work folder is not read.
@@ -604,6 +641,7 @@ fn build_library(job: &Job, payload: &Path, program_size: Option<u64>, cancel: &
         rust: payload.join("rust"),
         cargo_home: job.work.join("cargo"),
         linker: linker::copy_of_self(&job.work.join("link"), program_size).map_err(fail)?,
+        apple: false,
         zig: payload.join("zig").join(if cfg!(windows) { "zig.exe" } else { "zig" }),
     };
     // Only local crates: nothing to download.
@@ -654,11 +692,13 @@ pub fn build_engine(job: &Job, source: &Path, toolchain: Toolchain, log: &mut Fi
     let fail = |e: io::Error| Failure::Compile(e.to_string());
     prepare_work(job)?;
     work_folders(&job.work).map_err(fail)?;
+    let apple = job.target == Target::Mac;
     let tools = Tools {
         rust: toolchain.rust,
         cargo_home: toolchain.cargo_home,
-        linker: linker::copy_of_self(&job.work.join("link"), None).map_err(fail)?,
+        linker: if apple { "/usr/bin/cc".into() } else { linker::copy_of_self(&job.work.join("link"), None).map_err(fail)? },
         zig: toolchain.zig,
+        apple,
     };
     let what: &[&str] = if job.target == Target::Android { &["--locked", "--lib", "-p", "ffx-play"] } else { &["--locked", "--bin", "ffx-play"] };
     let manifest = source.join("game").join("Cargo.toml");

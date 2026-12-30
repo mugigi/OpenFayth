@@ -1,7 +1,7 @@
 //! Puts everything a build needs after a copy of the setup program. Run by the release workflow, not by players;
 //! the downloads happen here. Needs `git`, `cargo` (for `cargo vendor`, which finds the licences) and `curl`.
 //!
-//! openfayth-pack --repo <folder> --setup <openfayth-setup> --host <linux-x86_64|windows-x86_64> --out <file>
+//! openfayth-pack --repo <folder> --setup <openfayth-setup> --host <linux-x86_64|windows-x86_64|macos-aarch64> --out <file>
 //!                --engines <folder with <target>/<program>> --shell <apk> [--work <folder>] [--level 0-9]
 
 use std::error::Error;
@@ -18,7 +18,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const RUST: &str = "1.99.1";
 const RUST_MANIFEST: &str = "https://static.rust-lang.org/dist/channel-rust-1.99.1.toml";
-const TARGETS: [&str; 4] = ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-linux-android"];
+const TARGETS: [&str; 5] = ["aarch64-apple-darwin", "x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-linux-android"];
 const SDL_WINDOWS: (&str, &str) = (
     "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10-win32-x64.zip",
     "6cf9706eefd0a4a06dc764007934d428afaf029fabdd408a9e646048c91e18fb",
@@ -27,6 +27,11 @@ const SDL_WINDOWS: (&str, &str) = (
 const SDL_LINUX: (&str, &str) = (
     "https://files.pythonhosted.org/packages/2b/1c/91fb667c3968b420de5dd76e840259b44b876b6fc84c5889151633fcc06e/pysdl2_dll-2.32.10-py2.py3-none-manylinux_2_28_x86_64.whl",
     "1e6139e3ce832d95d8376b77f4c9288bef34d6b131f844f2a5fcc8873ce8e6da",
+);
+/// SDL2 for macOS 11 and later, from the same package.
+const SDL_MAC: (&str, &str) = (
+    "https://files.pythonhosted.org/packages/5e/cb/356315a7a30dff1d6b155d70c5293043fa683c52aae2eda236bab163081f/pysdl2_dll-2.32.10-py2.py3-none-macosx_11_0_universal2.whl",
+    "5ccbd89cd2a032f4ac890606dfe5c33874c0e5e909b2e667438ad7d7fc7fcc5d",
 );
 const SDL_LICENCE: (&str, &str) = (
     "https://raw.githubusercontent.com/libsdl-org/SDL/release-2.32.10/LICENSE.txt",
@@ -51,6 +56,11 @@ fn host(name: &str) -> Option<Host> {
             rust: "x86_64-pc-windows-gnu",
             zig_url: "https://ziglang.org/download/0.13.0/zig-windows-x86_64-0.13.0.zip",
             zig_sha256: "d859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158",
+        }),
+        "macos-aarch64" => Some(Host {
+            rust: "aarch64-apple-darwin",
+            zig_url: "https://ziglang.org/download/0.13.0/zig-macos-aarch64-0.13.0.tar.xz",
+            zig_sha256: "46fae219656545dfaf4dce12fb4e8685cec5b51d721beee9389ab4194d43394c",
         }),
         _ => None,
     }
@@ -228,7 +238,7 @@ fn pack(o: &Options) -> Result<()> {
     let source = content.join("src");
     copy_sources(&o.repo, &source)?;
     let quick = content.join(payload::QUICK);
-    for target in [Target::Windows, Target::Linux, Target::Handheld, Target::Android] {
+    for target in [Target::Windows, Target::Linux, Target::Handheld, Target::Android, Target::Mac] {
         let folder = quick.join("engines").join(target.name());
         fs::create_dir_all(&folder)?;
         let engine = o.engines.join(target.name()).join(target.program());
@@ -240,7 +250,7 @@ fn pack(o: &Options) -> Result<()> {
     }
     vendor(&o.repo, &libraries)?;
 
-    // Rust: the compiler and Cargo of this computer, the standard library of the four systems.
+    // Rust: the compiler and Cargo of this computer, the standard library of every system.
     let manifest = downloads.join(format!("channel-rust-{RUST}.toml"));
     let sum = downloads.join(format!("channel-rust-{RUST}.toml.sha256"));
     run(Command::new("curl").args(["-sSfL", "--retry", "3", "-o"]).arg(&manifest).arg(RUST_MANIFEST))?;
@@ -268,7 +278,7 @@ fn pack(o: &Options) -> Result<()> {
     }
     fs::remove_file(archive)?;
 
-    // Both SDL2 libraries: a computer of one system can build the game of the other.
+    // The SDL2 libraries: a computer of one system can build the game of the other.
     let licences = quick.join("licences");
     let archive = download(&downloads, SDL_WINDOWS.0, SDL_WINDOWS.1)?;
     let n = unzip(&archive, &quick, |p| (p == Path::new("SDL2.dll")).then(|| PathBuf::from("sdl2/windows/SDL2.dll")))?;
@@ -276,7 +286,11 @@ fn pack(o: &Options) -> Result<()> {
     let m = unzip(&archive, &quick, |p| {
         (p == Path::new("sdl2dll/dll/libSDL2-2.0.so")).then(|| PathBuf::from("sdl2/linux/libSDL2-2.0.so.0"))
     })?;
-    if (n, m) != (1, 1) {
+    let archive = download(&downloads, SDL_MAC.0, SDL_MAC.1)?;
+    let k = unzip(&archive, &quick, |p| {
+        (p == Path::new("sdl2dll/dll/SDL2.framework/Versions/A/SDL2")).then(|| PathBuf::from("sdl2/macos/libSDL2.dylib"))
+    })?;
+    if (n, m, k) != (1, 1, 1) {
         return Err("SDL2 was not found in its archives".into());
     }
     let licence = download(&downloads, SDL_LICENCE.0, SDL_LICENCE.1)?;
@@ -318,7 +332,7 @@ fn pack(o: &Options) -> Result<()> {
 
 fn main() -> ExitCode {
     let Some(options) = options() else {
-        eprintln!("usage: openfayth-pack --repo <folder> --setup <program> --host <linux-x86_64|windows-x86_64> --shell <apk> --engines <folder> --out <file> [--work <folder>] [--level 0-9]");
+        eprintln!("usage: openfayth-pack --repo <folder> --setup <program> --host <linux-x86_64|windows-x86_64|macos-aarch64> --shell <apk> --engines <folder> --out <file> [--work <folder>] [--level 0-9]");
         return ExitCode::from(1);
     };
     match pack(&options) {

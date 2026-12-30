@@ -592,8 +592,8 @@ struct AudioSpec {
 impl SdlAudio {
     /// Opens an S16 stereo 48 kHz output device (queue).
     pub fn open() -> Result<Self, String> {
-        let lib = ["libSDL2-2.0.so.0", "libSDL2.so", "SDL2.dll", "libSDL2.dylib"]
-            .iter()
+        let chosen = std::env::var("FFX_PLAY_SDL").ok();
+        let lib = chosen.as_deref().into_iter().chain(["libSDL2-2.0.so.0", "libSDL2.so", "SDL2.dll", "libSDL2.dylib"])
             .find_map(|n| unsafe { libloading::Library::new(n).ok() })
             .ok_or_else(|| "libSDL2-2.0.so.0 not found".to_string())?;
 

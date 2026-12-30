@@ -245,10 +245,15 @@ impl Engine {
     }
 
     /// Same engine with a display surface. The handles must designate a window that lives longer than the surface.
+    /// On a Mac, `ns_view` holds the `CAMetalLayer` of the window.
     pub fn with_window(gles: bool, window: Option<(wgpu::rwh::RawDisplayHandle, wgpu::rwh::RawWindowHandle)>) -> Result<(Engine, Option<wgpu::Surface<'static>>), String> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: if gles { wgpu::Backends::GL } else { wgpu::Backends::VULKAN }, ..Default::default() });
+            backends: if cfg!(target_os = "macos") { wgpu::Backends::METAL } else if gles { wgpu::Backends::GL } else { wgpu::Backends::VULKAN }, ..Default::default() });
         let surface = window.map(|(raw_display_handle, raw_window_handle)| unsafe {
+            #[cfg(target_os = "macos")]
+            if let wgpu::rwh::RawWindowHandle::AppKit(w) = raw_window_handle {
+                return instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(w.ns_view.as_ptr()));
+            }
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle, raw_window_handle })
         }).transpose().map_err(|e| e.to_string())?;
         let map_value = wait(instance.request_adapter(&wgpu::RequestAdapterOptions {

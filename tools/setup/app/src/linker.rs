@@ -208,6 +208,23 @@ fn filter(target: &str, args: Vec<String>) -> Vec<String> {
         {
             continue;
         }
+        if target.contains("macos") {
+            // Given by the target, or a library of Apple's tools that Rust names without using it.
+            if matches!(a.as_str(), "-arch" | "-isysroot") {
+                args.next();
+                continue;
+            }
+            if a.starts_with("-mmacosx-version-min=") || a == "-liconv" {
+                continue;
+            }
+            // The list of exported symbols: Zig does not know this option, and exports what is public.
+            if plain == "-exported_symbols_list" || plain.starts_with("-exported_symbols_list,") {
+                if !plain.contains(',') {
+                    args.next();
+                }
+                continue;
+            }
+        }
         if a == "-lgcc_s" || a == "-lgcc_eh" {
             out.push("-lunwind".into());
             continue;
@@ -331,6 +348,12 @@ mod tests {
         let args = filter("aarch64-linux-android", strings(&["x.o", "-landroid", "-llog", "-ldl", "-lm", "-lc", "-nodefaultlibs", "-lunwind", "-shared"]));
         assert_eq!(args, ["x.o", "-lunwind", "-shared"]);
         assert!(ANDROID_SYMBOLS.lines().skip(1).all(|l| matches!(l.split_once(' '), Some(("android" | "dl" | "m" | "c", _)))));
+    }
+
+    #[test]
+    fn mac_arguments() {
+        let args = filter("aarch64-macos.11.0", strings(&["-Wl,-exported_symbols_list", "-Wl,/t/list", "-Wl,-exported_symbols_list,/t/list", "-arch", "arm64", "-mmacosx-version-min=11.0.0", "x.o", "-liconv", "-lSystem", "-dynamiclib"]));
+        assert_eq!(args, ["x.o", "-lSystem", "-dynamiclib"]);
     }
 
     #[test]

@@ -180,6 +180,7 @@ impl Ui {
             Target::Linux => "Linux",
             Target::Handheld => self.handheld(),
             Target::Android => "Android (APK)",
+            Target::Mac => "macOS (Apple silicon)",
         }
     }
 

@@ -41,3 +41,6 @@ fontdue = "0.9"
 # Dispatch loop of the engine; the game code is loaded at run time (`game_code.rs`).
 ffx-dispatch = { path = "../../crates/dispatch" }
 game-abi = { path = "../../crates/game-abi" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "24", default-features = false, features = ["wgsl", "metal"] }

@@ -22,8 +22,13 @@ pub fn launcher_name(target: Target) -> &'static str {
         Target::Linux => "OpenFayth",
         Target::Handheld => "launch.sh",
         Target::Android => APK,
+        Target::Mac => "OpenFayth.app",
     }
 }
+
+/// The program inside the application of a Mac.
+const MAC_PROGRAM: &str = "OpenFayth.app/Contents/MacOS/OpenFayth";
+const MAC_INFO: &str = include_str!("../launchers/Info.plist");
 
 /// The start script of the handhelds. On a computer, the program is started by itself.
 fn handheld_launcher(keep_logs: bool) -> String {
@@ -39,6 +44,7 @@ fn start_settings(iso: Option<&Path>, keep_logs: bool) -> String {
 fn readme(job: &Job) -> String {
     let start = match job.target {
         Target::Windows => "Double-click OpenFayth.exe.\r\nA graphics card with a Vulkan driver is required.",
+        Target::Mac => "Double-click OpenFayth. Keep it in this folder: its files are beside it.",
         Target::Linux => "Double-click OpenFayth, or run ./OpenFayth in a terminal.",
         Target::Handheld => {
             "Copy this folder to your handheld and start launch.sh from it.\nThe handheld needs a 64-bit ARM Linux with \
@@ -145,6 +151,17 @@ pub fn assemble(job: &Job, payload: &Path, library: Option<&Path>, disc: &str, c
             crate::apk::build(&quick.join("android/shell.apk"), &engine, library, job.keep_logs, &out.join(APK_KEY), &out.join(APK))?
         }
         Target::Handheld => drop(fs::copy(engine, out.join(job.target.program()))?),
+        Target::Mac => {
+            let program = out.join(MAC_PROGRAM);
+            fs::create_dir_all(program.parent().expect("a folder"))?;
+            // Never written in place: macOS remembers the signature of the file it has already run.
+            match fs::remove_file(&program) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            fs::copy(engine, program)?;
+            fs::write(out.join("OpenFayth.app/Contents/Info.plist"), MAC_INFO.replace("@VERSION@", env!("CARGO_PKG_VERSION")))?;
+        }
         Target::Windows | Target::Linux => {
             fs::copy(engine, out.join(launcher_name(job.target)))?;
             // What the versions before 1.2.2 wrote for the same purpose.
@@ -156,14 +173,15 @@ pub fn assemble(job: &Job, payload: &Path, library: Option<&Path>, disc: &str, c
     match job.target {
         Target::Windows => drop(fs::copy(quick.join("sdl2/windows/SDL2.dll"), out.join("SDL2.dll"))?),
         Target::Linux => drop(fs::copy(quick.join("sdl2/linux/libSDL2-2.0.so.0"), out.join("libSDL2-2.0.so.0"))?),
+        Target::Mac => drop(fs::copy(quick.join("sdl2/macos/libSDL2.dylib"), out.join("libSDL2.dylib"))?),
         // The handheld has its own SDL2, and the application shell holds one.
         Target::Handheld | Target::Android => {}
     }
     copy_folder(&quick.join("licences"), &out.join("licences"))?;
     let remembered = job.iso.as_deref().filter(|_| job.target == Target::here() && !job.copy_disc);
     let remembered = remembered.map(std::path::absolute).transpose()?;
-    let script = out.join(launcher_name(job.target));
-    if matches!(job.target, Target::Windows | Target::Linux) {
+    let script = out.join(if job.target == Target::Mac { MAC_PROGRAM } else { launcher_name(job.target) });
+    if matches!(job.target, Target::Windows | Target::Linux | Target::Mac) {
         fs::write(out.join("openfayth.ini"), start_settings(remembered.as_deref(), job.keep_logs))?;
     }
     if job.target == Target::Handheld {
@@ -192,6 +210,10 @@ pub fn assemble(job: &Job, payload: &Path, library: Option<&Path>, disc: &str, c
 pub fn play(out: &Path, target: Target) -> io::Result<Child> {
     let mut command = if target == Target::Handheld {
         let mut c = Command::new("/bin/sh");
+        c.arg(out.join(launcher_name(target)));
+        c
+    } else if target == Target::Mac {
+        let mut c = Command::new("/usr/bin/open");
         c.arg(out.join(launcher_name(target)));
         c
     } else {

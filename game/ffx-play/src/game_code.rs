@@ -10,10 +10,7 @@ fn library() -> PathBuf {
     let name = format!("{}game_code{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     // On Android the libraries of the application are found by their name alone.
     if cfg!(target_os = "android") { return name.into(); }
-    match std::env::current_exe() {
-        Ok(exe) => exe.with_file_name(name),
-        Err(_) => name.into(),
-    }
+    crate::direct_start::folder().map_or_else(|| name.clone().into(), |folder| folder.join(&name))
 }
 
 /// Must succeed before the first `dispatch::call`.

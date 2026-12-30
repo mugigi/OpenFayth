@@ -82,8 +82,12 @@ struct App {
     receive: Receiver<Message>,
 }
 
-/// Next to the program.
+/// Next to the program; on a Mac, in the home folder.
 fn default_folder() -> PathBuf {
+    // macOS runs a downloaded application from a hidden read-only place, and guards the usual folders.
+    if let Some(home) = std::env::var_os("HOME").filter(|_| cfg!(target_os = "macos")) {
+        return PathBuf::from(home).join("OpenFayth");
+    }
     let program = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
     program.unwrap_or_else(|| PathBuf::from(".")).join("OpenFayth")
 }
@@ -92,7 +96,7 @@ fn default_folder() -> PathBuf {
 /// are not mixed with others.
 fn game_folder(chosen: PathBuf) -> PathBuf {
     let empty = std::fs::read_dir(&chosen).map(|mut d| d.next().is_none()).unwrap_or(false);
-    let ours = chosen.file_name().is_some_and(|n| n == "OpenFayth") || ["OpenFayth.exe", "openfayth.ini", "play.bat", "play.sh", "launch.sh", result::APK, make::LOG].iter().any(|f| chosen.join(f).is_file());
+    let ours = chosen.file_name().is_some_and(|n| n == "OpenFayth") || ["OpenFayth.exe", "OpenFayth.app", "openfayth.ini", "play.bat", "play.sh", "launch.sh", result::APK, make::LOG].iter().any(|f| chosen.join(f).is_file());
     if empty || ours {
         chosen
     } else {
@@ -333,7 +337,11 @@ impl App {
         let before = self.target;
         card(ui, BORDER, |ui| {
             ui.label(RichText::new(lang.where_title()).size(17.0).strong().color(TEXT));
-            for target in [Target::Windows, Target::Linux, Target::Handheld, Target::Android] {
+            for target in [Target::Windows, Target::Linux, Target::Mac, Target::Handheld, Target::Android] {
+                // The application of a Mac is only made there.
+                if target == Target::Mac && Target::here() != Target::Mac {
+                    continue;
+                }
                 let mut label = lang.target(target).to_string();
                 if target == Target::here() {
                     label = format!("{label} ({})", lang.this_computer());
@@ -567,7 +575,7 @@ fn wide(ui: &mut egui::Ui, label: &str, fill: Color32, border: Color32) -> egui:
 
 /// Opens a folder, or a page in the browser.
 fn open_folder(folder: &Path) {
-    let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     // Reap the child so that it does not linger.
     if let Ok(mut child) = std::process::Command::new(program).arg(folder).spawn() {
         std::thread::spawn(move || child.wait());

@@ -30,6 +30,7 @@ pub const BY_HAND: bool = cfg!(all(target_os = "linux", target_arch = "aarch64")
 fn system() -> Option<&'static str> {
     if cfg!(all(windows, target_arch = "x86_64")) { Some("windows") }
     else if cfg!(all(target_os = "linux", target_arch = "x86_64")) { Some("linux") }
+    else if cfg!(all(target_os = "macos", target_arch = "aarch64")) { Some("macos") }
     else if BY_HAND { Some("handheld") }
     else { None }
 }

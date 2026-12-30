@@ -15,7 +15,14 @@ fn system_language() -> String {
     match unsafe { GetUserDefaultUILanguage() } & 0x3ff { 0x0c => "fr", 0x07 => "de", 0x10 => "it", 0x0a => "es", _ => "en" }.into()
 }
 
-#[cfg(not(windows))]
+/// An application opened from the desktop of a Mac gets no language in its environment.
+#[cfg(target_os = "macos")]
+fn system_language() -> String {
+    let answer = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLocale"]).output();
+    answer.map(|a| String::from_utf8_lossy(&a.stdout).chars().take(2).collect()).unwrap_or_default()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_language() -> String {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty())).unwrap_or_default().chars().take(2).collect()
 }
@@ -79,7 +86,17 @@ fn window(title: &str) -> Option<PathBuf> {
     Some(whole(PathBuf::from(OsString::from_wide(&file[..n]))))
 }
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(target_os = "macos")]
+fn window(title: &str) -> Option<PathBuf> {
+    // The title is given as an argument: nothing in it is read as a script.
+    let script = "on run argv\nactivate\nPOSIX path of (choose file with prompt (item 1 of argv))\nend run";
+    let answer = std::process::Command::new("/usr/bin/osascript").args(["-e", script, title]).output().ok()?;
+    let file = String::from_utf8(answer.stdout).ok()?;
+    let file = file.trim_end_matches('\n');
+    (answer.status.success() && !file.is_empty()).then(|| whole(file.into()))
+}
+
+#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
 fn window(title: &str) -> Option<PathBuf> {
     // The file window of the desktop: GNOME and most others, then KDE.
     let windows: [(&str, &[&str]); 2] = [("zenity", &["--file-selection", "--title", title, "--file-filter=*.iso *.ISO *.001"]), ("kdialog", &["--title", title, "--getopenfilename", ".", "*.iso *.ISO *.001"])];

@@ -37,14 +37,22 @@ fn find_disc(folder: &Path, chosen: Option<PathBuf>) -> Option<PathBuf> {
     images.into_iter().next()
 }
 
+/// The folder of the game: that of the program, or on a Mac the one where the application is.
+pub fn folder() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let inside = program.parent()?;
+    if cfg!(target_os = "macos") && inside.ends_with("Contents/MacOS") { return inside.ancestors().nth(3).map(Path::to_path_buf); }
+    Some(inside.to_path_buf())
+}
+
 /// To call first in `main`. Does nothing when a script, a test or the Android application already gave the disc image.
 pub fn prepare() -> Result<(), String> {
     if cfg!(target_os = "android") || std::env::var_os("FFX_ISO").is_some() || std::env::args_os().len() > 1 { return Ok(()); }
-    let Some(folder) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return Ok(()) };
+    let Some(folder) = folder() else { return Ok(()) };
     let start = parse(&std::fs::read_to_string(folder.join(FILE)).unwrap_or_default());
     // Saves, settings and SDL2 are in the folder of the game.
     std::env::set_current_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let sdl = folder.join("libSDL2-2.0.so.0");
+    let sdl = folder.join(if cfg!(target_os = "macos") { "libSDL2.dylib" } else { "libSDL2-2.0.so.0" });
     if std::env::var_os("FFX_PLAY_SDL").is_none() && sdl.is_file() { std::env::set_var("FFX_PLAY_SDL", sdl); }
     let disc = match find_disc(&folder, start.disc) {
         Some(disc) => disc,

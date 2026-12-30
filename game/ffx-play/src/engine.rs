@@ -794,6 +794,26 @@ pub fn reason_stop() -> String {
 /// Game pause screen (`TkMenuPause`): the frozen scene is darkened there.
 pub fn game_in_pause() -> bool { scene_frozen().is_some_and(|f| f[1] < 128) }
 
+/// `--display-test`: draws a few plain pictures in the window, without a disc. Says which driver did it.
+pub fn display_test(display: Option<Display>, size: [u32; 2]) -> Result<String, String> {
+    let Some(Display::System(p)) = display else { return Err("no display handles".into()) };
+    let (engine, screen) = open_data(false, Some((p.0, p.1)))?;
+    let mut screen = screen.ok_or("no display surface")?;
+    screen.resize(&engine.device, size);
+    for n in 0..120 {
+        let image = screen.image_next(&engine.device).map_err(|e| format!("picture {n}: {e}"))?;
+        let view = Presentation::view_value(&image);
+        let mut orders = engine.device.create_command_encoder(&Default::default());
+        let color = wgpu::Color { r: 0.1, g: n as f64 / 120.0, b: 0.6, a: 1.0 };
+        orders.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(color), store: wgpu::StoreOp::Store } })], ..Default::default() });
+        engine.file.submit([orders.finish()]);
+        image.present();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Ok(format!("{}, {}x{}, {:?}", engine.name_value, size[0], size[1], screen.format()))
+}
+
 /// Engine and display surface in the system window (or off-screen without handles).
 fn open_data(gl: bool, handles: Option<(RawDisplayHandle, RawWindowHandle)>) -> Result<(Engine, Option<Presentation<'static>>), String> {
     let (engine_value, surface) = Engine::with_window(gl, handles)?;
@@ -1636,6 +1656,17 @@ fn blend_state(state_value: &mut ImageState, a: &ImageState, b: &mut ImageState,
 /// Handles of the SDL2 window (`SDL_GetWindowWMInfo`). `None` if the video system is not recognised.
 /// C structure: version (3 bytes), subsystem (u32 at +4), pointers from +8.
 pub fn handles_sdl(lib: &libloading::Library, window: *mut std::ffi::c_void) -> Option<Handles> {
+    #[cfg(target_os = "macos")]
+    // SAFETY: public SDL2 signatures; the view and its layer live as long as the window.
+    unsafe {
+        let view = lib.get::<unsafe extern "C" fn(*mut std::ffi::c_void) -> *mut std::ffi::c_void>(b"SDL_Metal_CreateView\0").ok()?(window);
+        if view.is_null() { return None; }
+        let layer = lib.get::<unsafe extern "C" fn(*mut std::ffi::c_void) -> *mut std::ffi::c_void>(b"SDL_Metal_GetLayer\0").ok()?(view);
+        // `Engine::with_window` takes the drawing layer in place of the view.
+        return Some(Handles(RawDisplayHandle::AppKit(wgpu::rwh::AppKitDisplayHandle::new()), RawWindowHandle::AppKit(wgpu::rwh::AppKitWindowHandle::new(std::ptr::NonNull::new(layer)?))));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     use std::{num::NonZeroIsize, ptr::NonNull};
     #[repr(C, align(8))]
     struct Infos { bytes_value: [u8; 128] }
@@ -1657,5 +1688,6 @@ pub fn handles_sdl(lib: &libloading::Library, window: *mut std::ffi::c_void) -> 
         6 => Some(Handles(RawDisplayHandle::Wayland(wgpu::rwh::WaylandDisplayHandle::new(pointer(0)?)), RawWindowHandle::Wayland(wgpu::rwh::WaylandWindowHandle::new(pointer(1)?)))),
         9 => Some(Handles(RawDisplayHandle::Android(wgpu::rwh::AndroidDisplayHandle::new()), RawWindowHandle::AndroidNdk(wgpu::rwh::AndroidNdkWindowHandle::new(pointer(0)?)))),
         other_value => { eprintln!("ENGINE SDL video system {other_value} has no direct display: offscreen rendering"); None }
+    }
     }
 }

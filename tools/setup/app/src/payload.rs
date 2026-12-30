@@ -50,8 +50,20 @@ pub fn trailer(program: &Path) -> io::Result<Option<Trailer>> {
     Ok(Some(Trailer { offset, length, sha256: t[24..].try_into().unwrap() }))
 }
 
+/// The file that carries the payload: this program, or on a Mac a file beside it in the application, since anything added
+/// to a signed program breaks its signature.
+pub fn own_file() -> io::Result<std::path::PathBuf> {
+    let program = std::env::current_exe()?;
+    if cfg!(target_os = "macos") {
+        if let Some(file) = program.parent().and_then(Path::parent).map(|p| p.join("Resources/payload.bin")).filter(|f| f.is_file()) {
+            return Ok(file);
+        }
+    }
+    Ok(program)
+}
+
 pub fn own_trailer() -> io::Result<Option<Trailer>> {
-    trailer(&std::env::current_exe()?)
+    trailer(&own_file()?)
 }
 
 struct Hashing<W> {
