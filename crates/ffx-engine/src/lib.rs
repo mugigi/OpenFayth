@@ -13,6 +13,7 @@ pub mod smooth_motion;
 pub mod backdrops;
 pub mod widescreen;
 pub mod interface;
+pub mod help_pages;
 pub mod interface_text;
 pub mod mdc;
 pub mod menus;

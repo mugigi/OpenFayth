@@ -281,7 +281,7 @@ impl Drawing<'_> {
                 let (c1, c0) = (rgba(a.a[6]), rgba(a.a[7]));
                 self.push_value(ElementInterface::shape([p(0), p(1), p(2), p(2)], [c0, c1, c1, c1]));
             }
-            _ => return false,
+            _ => return self.help_page(a),
         }
         true
     }

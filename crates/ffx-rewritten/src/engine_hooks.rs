@@ -2,7 +2,7 @@
 //! The engine draws from the game state; these functions therefore hand control back without doing anything.
 //! Those of the menus and of the battle interface record their arguments ([`calls_image`]).
 //! Names and addresses: PAL decompilation (ref/ffxdecomp/config/funcs.txt). `FFX_REWRITTEN_WITHOUT=<address>` restores one.
-use ffx_engine::{map::Image, battle_lines, effects::{self, Sprite}, mdc::{self, TrackingMdc}, weather, module_drawings, module_flashes, compose, ripples, refraction, spells::{self, CallSpell}};
+use ffx_engine::{help_pages, map::Image, battle_lines, effects::{self, Sprite}, mdc::{self, TrackingMdc}, weather, module_drawings, module_flashes, compose, ripples, refraction, spells::{self, CallSpell}};
 use crate::{regs::{call, return_value, return_value_value, A0, A1, SP, V0}, Rewritten};
 use ps2_rt::Ctx;
 use std::sync::Mutex;
@@ -570,6 +570,11 @@ fn note_sending(c: &mut Ctx, function: u32, palette: bool) {
     original(c, function);
 }
 
+/// Help pages: their images when the game sends them, then each drawing. The game goes on as before.
+fn help_shapes(c: &mut Ctx) { help_pages::note_shapes(&c.ram, c.u32(A0)); original(c, help_pages::LOAD_SHAPES); }
+fn help_picture(c: &mut Ctx) { help_pages::note_picture(&c.ram, c.u32(A0)); original(c, help_pages::LOAD_PICTURE); }
+fn help_drawing(c: &mut Ctx, function: u32) { note(c, function, [0, if function == help_pages::SHAPE { 48 } else { 0 }]); original(c, function); }
+
 /// `op_flash_ot`: full-screen flash; the end of the packet list is unchanged.
 fn lightning(c: &mut Ctx) {
     let a = spells::note_lightning(c.u32(A0 + 1), c.u32(A0 + 2), c.u32(A0 + 3));
@@ -676,7 +681,7 @@ thread_local! { static ORIGINAL: std::cell::Cell<u32> = const { std::cell::Cell:
 /// Original function currently being called through its observed version.
 pub fn ignored(address_value: u32) -> bool { ORIGINAL.get() == address_value }
 /// Observed then run as they are: never held back by the dispatcher.
-pub const OBSERVED: [u32; 30] = [SCREEN_CHARACTERS, FAR_CHARACTERS, WINDOWS_MESSAGE, WINDOWS_BATTLE, ffx_engine::characters::CH_DRAW_MAIN_SITUATION, ripples::DRAWING_MIST, refraction::DRAWING_REFRACTION, spells::OP_OVL_EFFECT_INIT, spells::OP_OEF2_TEXTURE_LOAD, spells::OP_OEF2_CLUT_LOAD, crate::mods::MS_BATTLE_ENCOUNT_EXE, crate::mods::TO_CONV_ALBHED_WORD, crate::mods::MS_MENU_CHECK_LOOK, crate::mods::MS_BTL_GET_TERM, crate::mods::MS_CALC_DAMAGE_COMMAND, ATEL_STREAM_SEEK, AUDIO_DMA, EFFECTS_VIEW, SCENERY_VIEW, OBJECTS_VIEW, LEAVES_VIEW, TO_SEQ_GET_POINT, COUNTERS_SNAPSHOT, PPP_FP_LOOP, PPP_POBJECT_CON2, PPP_DELETE_POBJECT, spells::YI_RECT_TO_OMD, spells::YI_POLY_TEX_MAP_XZ, battle_lines::OPUS_MDC_BREAK_CALC_DRAW,
+pub const OBSERVED: [u32; 35] = [help_pages::LOAD_SHAPES, help_pages::LOAD_PICTURE, help_pages::SHAPE, help_pages::PICTURE, help_pages::FRAME, SCREEN_CHARACTERS, FAR_CHARACTERS, WINDOWS_MESSAGE, WINDOWS_BATTLE, ffx_engine::characters::CH_DRAW_MAIN_SITUATION, ripples::DRAWING_MIST, refraction::DRAWING_REFRACTION, spells::OP_OVL_EFFECT_INIT, spells::OP_OEF2_TEXTURE_LOAD, spells::OP_OEF2_CLUT_LOAD, crate::mods::MS_BATTLE_ENCOUNT_EXE, crate::mods::TO_CONV_ALBHED_WORD, crate::mods::MS_MENU_CHECK_LOOK, crate::mods::MS_BTL_GET_TERM, crate::mods::MS_CALC_DAMAGE_COMMAND, ATEL_STREAM_SEEK, AUDIO_DMA, EFFECTS_VIEW, SCENERY_VIEW, OBJECTS_VIEW, LEAVES_VIEW, TO_SEQ_GET_POINT, COUNTERS_SNAPSHOT, PPP_FP_LOOP, PPP_POBJECT_CON2, PPP_DELETE_POBJECT, spells::YI_RECT_TO_OMD, spells::YI_POLY_TEX_MAP_XZ, battle_lines::OPUS_MDC_BREAK_CALC_DRAW,
     battle_lines::OPUS_ENCOUNT5_DRAW];
 pub(crate) fn original(c: &mut Ctx, address_value: u32) {
     ORIGINAL.set(address_value);
@@ -930,6 +935,11 @@ pub static TABLE: &[Rewritten] = &[
     Rewritten { address_value: spells::YI_RECT_TO_OMD, name_value: "yiRectToOMD", f: slice_floor },
     Rewritten { address_value: compose::OP_TEX_DRAW_TO_FRAME, name_value: "op_tex_draw_to_frame_packet", f: compose_texture },
     Rewritten { address_value: spells::YI_POLY_TEX_MAP_XZ, name_value: "yiPolyTexMapXZ", f: texture_floor },
+    Rewritten { address_value: help_pages::LOAD_SHAPES, name_value: "SaMenu_loadSbinTextures", f: help_shapes },
+    Rewritten { address_value: help_pages::LOAD_PICTURE, name_value: "HddKabe_LoadImage", f: help_picture },
+    Rewritten { address_value: help_pages::SHAPE, name_value: "menu_list_drawShape", f: |c| help_drawing(c, help_pages::SHAPE) },
+    Rewritten { address_value: help_pages::PICTURE, name_value: "GsPkt_TexturedSprite", f: |c| help_drawing(c, help_pages::PICTURE) },
+    Rewritten { address_value: help_pages::FRAME, name_value: "HddKabe_FramePacket", f: |c| help_drawing(c, help_pages::FRAME) },
     Rewritten { address_value: spells::OP_FLASH_OT, name_value: "op_flash_ot", f: lightning },
     Rewritten { address_value: spells::VEIL_SCENE, name_value: "rcefColorDrawBuffered", f: veil_scene },
     Rewritten { address_value: spells::VEIL_SCENE_DIRECT, name_value: "rcefColorDrawImmediate", f: veil_scene_direct },

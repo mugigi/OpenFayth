@@ -38,6 +38,8 @@ pub enum Source {
     Illustration,
     /// Sphere grid images, one per palette (`g_AbmapOef`), 8 bits.
     SphereGrid,
+    /// Image `n` of the Help pages, kept when the game sends it (see `help_pages`).
+    Help(u8),
 }
 
 impl Source {
@@ -58,6 +60,7 @@ impl Source {
             Source::Hero => (0x1c80000, 512, 256, false),
             Source::Aeons => (0x1ca0000, 512, 256, false),
             Source::Illustration => (0x80_0000, 512, 416, false),
+            Source::Help(_) => (0, 0, 0, false),
             Source::SphereGrid => crate::sphere_grid_2d::image_oef(ram, cbp).map_or((0, 0, 0, false), |i| (i.texels, i.width_value, i.height_value, false)),
         }
     }
@@ -138,7 +141,7 @@ impl Textures {
     /// Provisional index (> 0) to put in `ElementInterface::atlas`, and size of the image.
     /// `None` if the game has not loaded the source.
     pub fn index_value(&mut self, ram: &[u8], key_value: Key) -> Option<(usize, [f32; 2])> {
-        let n = match self.index.get(&key_value) {
+        let n_case = match self.index.get(&key_value) {
             Some(&n) => n,
             None => {
                 self.cases.push(Case { key_value, fingerprint: 0, size_value: (0, 0), view_value: u64::MAX, atlas: None, wait_value: None });
@@ -147,9 +150,16 @@ impl Textures {
             }
         };
         let image = self.image;
-        let c = &mut self.cases[n];
+        let c = &mut self.cases[n_case];
         if c.view_value != image {
             c.view_value = image;
+            if let Source::Help(n) = c.key_value.source {
+                let (version, [l, h]) = crate::help_pages::version(n)?;
+                if version != c.fingerprint { c.wait_value = crate::help_pages::image(n); }
+                c.fingerprint = version;
+                c.size_value = (l, h);
+                return Some((n_case + 1, [l as f32, h as f32]));
+            }
             let (a, l, h, four) = c.key_value.source.describe(ram, c.key_value.cbp);
             let bytes_value = if four { l * h / 2 } else { l * h };
             let pixels = (a != 0 && bytes_value != 0 && u32_(ram, PACKET_PALETTES) != 0).then(|| ram.get(a..a + bytes_value)).flatten();
@@ -182,11 +192,11 @@ impl Textures {
                 if sharp {
                     let p = (0..pixels.len() / 4).step_by(8).fold(a as u64, |h, i| blend_value(h, u32_(pixels, 4 * i) as u64));
                     c.wait_value = Some(crate::sharp_font::image(c.key_value.source, pixels, p, l, h, &colors, c.key_value.csa));
-                    return Some((n + 1, [l as f32, h as f32]));
+                    return Some((n_case + 1, [l as f32, h as f32]));
                 }
                 if let Some(sheet) = if words { crate::crisp_words::find(pixels).filter(|s| s.size == [l, h]) } else { None } {
                     c.wait_value = Some(crate::crisp_words::image(sheet, pixels, &colors));
-                    return Some((n + 1, [l as f32, h as f32]));
+                    return Some((n_case + 1, [l as f32, h as f32]));
                 }
                 let mut rgba = Vec::with_capacity(l * h * 4);
                 if four {
@@ -202,7 +212,7 @@ impl Textures {
                 c.wait_value = Some(Image { width_value: l as u32, height_value: h as u32, rgba, key_value: Default::default(), name_value });
             }
         }
-        (c.size_value.0 != 0).then(|| (n + 1, [c.size_value.0 as f32, c.size_value.1 as f32]))
+        (c.size_value.0 != 0).then(|| (n_case + 1, [c.size_value.0 as f32, c.size_value.1 as f32]))
     }
 
     /// Sends the new or changed images to the GPU and replaces the provisional indices of the `elements`.
