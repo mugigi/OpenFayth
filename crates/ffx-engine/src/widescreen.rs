@@ -30,6 +30,9 @@ const BAND_START: f32 = 200.0;
 /// Narrowest piece of the band (its faded start); letters are smaller.
 const BAND_WIDTH: f32 = 20.0;
 const COMMANDS_END: f32 = 215.0;
+/// The turn order is a long run of pieces right of this, drawn after the party's HP and before the command windows.
+const ORDER_COLUMN: f32 = 420.0;
+const ORDER_PIECES: usize = 12;
 /// Quads closer than this: same block.
 const JOINED: f32 = 6.0;
 /// A small isolated element (cursor, damage digits) designates a point of the scene: it does not move.
@@ -50,6 +53,16 @@ fn box_value(e: &ElementInterface) -> [f32; 4] {
         b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
     }
     b
+}
+
+/// The turn order, as a range of pieces in drawing order.
+fn turn_order(boxes: &[[f32; 4]]) -> Option<std::ops::Range<usize>> {
+    let mut start = 0;
+    for run in boxes.chunk_by(|a, b| (a[0] >= ORDER_COLUMN) == (b[0] >= ORDER_COLUMN)) {
+        if run.len() >= ORDER_PIECES && run[0][0] >= ORDER_COLUMN && run.iter().any(|b| b[3] > TOP_BAR && b[3] < TEAM_TOP) { return Some(start..start + run.len()); }
+        start += run.len();
+    }
+    None
 }
 
 /// Offsets to apply to each quad; `margin`: width added on each side.
@@ -154,6 +167,14 @@ pub fn gaps_value(file: &[ElementInterface], framing: Framing, margin: f32) -> V
             [0.0; 2]
         };
     }
+    // A command window can reach under the party's HP (items, special abilities): the block they then form goes from edge to
+    // edge and would drag the HP and the turn order to the left. Both keep to the right: the turn order, and what was drawn
+    // before it in the party's corner. The window, drawn after, is not concerned.
+    if let (Framing::Game, Some(turns)) = (framing, turn_order(&boxes)) {
+        for (i, b) in boxes.iter().enumerate().take(turns.end) {
+            if turns.contains(&i) || b[1] >= TEAM_TOP && b[0] >= BAND_START { r[i] = [margin; 2]; }
+        }
+    }
     if framing == Framing::Game {
         // Names of the party: with the HP on their right.
         let team: Vec<[f32; 4]> = order.iter().filter(|&&i| r[i] == [margin; 2] && boxes[i][1] >= TEAM_TOP).map(|&i| boxes[i]).collect();
@@ -203,6 +224,18 @@ mod tests {
         let e = gaps_value(&f, Framing::Game, 86.0);
         assert_eq!(e[..3], [[-86.0; 2]; 3]);
         assert_eq!(e[3..], [[86.0; 2]; 6]);
+    }
+
+    #[test]
+    fn submenu_window_moves_alone() {
+        // In drawing order: band and HP of the party, turn order, then a submenu window reaching under them.
+        let mut f = vec![q(206.0, 346.0, 230.0, 365.0), q(230.0, 346.0, 512.0, 365.0), q(285.0, 348.0, 292.0, 362.0)];
+        for n in 0..ORDER_PIECES { let y = 40.0 + 22.0 * n as f32; f.push(q(466.0, y, 498.0, y + 24.0)); }
+        let party = f.len();
+        f.extend([q(0.0, 339.0, 397.0, 401.0), q(285.0, 348.0, 292.0, 362.0)]);
+        let e = gaps_value(&f, Framing::Game, 86.0);
+        assert!(e[..party].iter().all(|g| *g == [86.0; 2]), "{e:?}");
+        assert_eq!(e[party..], [[-86.0; 2]; 2]);
     }
 
     #[test]
