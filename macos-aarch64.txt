@@ -1,0 +1,150 @@
+Compiling: 1 of 45 parts
+Compiling: 2 of 45 parts
+Compiling: 3 of 45 parts
+Compiling: 4 of 45 parts
+Compiling: 5 of 45 parts
+Compiling: 6 of 45 parts
+Compiling: 7 of 45 parts
+Compiling: 8 of 45 parts
+Compiling: 9 of 45 parts
+Compiling: 10 of 45 parts
+Compiling: 11 of 45 parts
+Compiling: 12 of 45 parts
+Compiling: 13 of 45 parts
+Compiling: 14 of 45 parts
+Compiling: 15 of 45 parts
+Compiling: 16 of 45 parts
+Compiling: 17 of 45 parts
+Compiling: 18 of 45 parts
+Compiling: 19 of 45 parts
+Compiling: 20 of 45 parts
+Compiling: 21 of 45 parts
+Compiling: 22 of 45 parts
+Compiling: 23 of 45 parts
+Compiling: 24 of 45 parts
+Compiling: 25 of 45 parts
+Compiling: 26 of 45 parts
+Compiling: 27 of 45 parts
+Compiling: 28 of 45 parts
+Compiling: 29 of 45 parts
+Compiling: 30 of 45 parts
+Compiling: 31 of 45 parts
+Compiling: 32 of 45 parts
+Compiling: 33 of 45 parts
+Compiling: 34 of 45 parts
+Compiling: 35 of 45 parts
+Compiling: 36 of 45 parts
+Compiling: 37 of 45 parts
+Compiling: 38 of 45 parts
+Compiling: 39 of 45 parts
+Compiling: 40 of 45 parts
+Compiling: 41 of 45 parts
+Compiling: 42 of 45 parts
+Compiling: 43 of 45 parts
+Compiling: 44 of 45 parts
+Compiling: 45 of 45 parts
+Finishing
+Your game is ready
+/Users/runner/work/_temp/a folder with spaces é/and a name long enough to overflow a command line of Windows/game handheld
+total 33816
+-rwxr-xr-x  1 runner  staff  16994736 Jan  1 16:16 ffx-play
+-rw-r--r--  1 runner  staff        38 Jan  1 16:24 game-code.txt
+-rwxr-xr-x  1 runner  staff      1555 Jan  1 16:24 launch.sh
+-rwxr-xr-x  1 runner  staff    299288 Jan  1 16:24 libgame_code.so
+drwxr-xr-x  9 runner  staff       288 Jan  1 16:24 licences
+-rw-r--r--  1 runner  staff       523 Jan  1 16:24 README.txt
+Updating the program, a few seconds
+Finishing
+Your game is ready
+/Users/runner/work/_temp/a folder with spaces é/and a name long enough to overflow a command line of Windows/game handheld
+Unpacking 0 %
+Unpacking 10 %
+Unpacking 20 %
+Unpacking 30 %
+Unpacking 40 %
+Unpacking 50 %
+Unpacking 60 %
+Unpacking 70 %
+Unpacking 80 %
+Unpacking 90 %
+Translating the game 0 %
+Compiling: 0 of 45 parts
+Compiling: 1 of 45 parts
+Compiling: 2 of 45 parts
+Compiling: 3 of 45 parts
+Compiling: 4 of 45 parts
+Compiling: 5 of 45 parts
+Compiling: 6 of 45 parts
+Compiling: 7 of 45 parts
+Compiling: 8 of 45 parts
+Compiling: 9 of 45 parts
+Compiling: 10 of 45 parts
+Compiling: 11 of 45 parts
+Compiling: 12 of 45 parts
+Compiling: 13 of 45 parts
+Compiling: 14 of 45 parts
+Compiling: 15 of 45 parts
+Compiling: 16 of 45 parts
+Compiling: 17 of 45 parts
+Compiling: 18 of 45 parts
+Compiling: 19 of 45 parts
+Compiling: 20 of 45 parts
+Compiling: 21 of 45 parts
+Compiling: 22 of 45 parts
+Compiling: 23 of 45 parts
+Compiling: 24 of 45 parts
+Compiling: 25 of 45 parts
+Compiling: 26 of 45 parts
+Compiling: 27 of 45 parts
+Compiling: 28 of 45 parts
+Compiling: 29 of 45 parts
+Compiling: 30 of 45 parts
+Compiling: 31 of 45 parts
+Compiling: 32 of 45 parts
+Compiling: 33 of 45 parts
+Compiling: 34 of 45 parts
+Compiling: 35 of 45 parts
+Compiling: 36 of 45 parts
+Compiling: 37 of 45 parts
+Compiling: 38 of 45 parts
+Compiling: 39 of 45 parts
+Compiling: 40 of 45 parts
+Compiling: 41 of 45 parts
+Compiling: 42 of 45 parts
+Compiling: 43 of 45 parts
+Compiling: 44 of 45 parts
+Compiling: 45 of 45 parts
+Finishing
+Your game is ready
+/Users/runner/work/_temp/a folder with spaces é/and a name long enough to overflow a command line of Windows/game android
+total 36104
+-rw-r--r--  1 runner  staff        32 Jan  1 16:25 android-signing.key
+-rw-r--r--  1 runner  staff        37 Jan  1 16:25 game-code.txt
+drwxr-xr-x  9 runner  staff       288 Jan  1 16:25 licences
+-rw-r--r--  1 runner  staff  18471787 Jan  1 16:25 OpenFayth.apk
+-rw-r--r--  1 runner  staff       771 Jan  1 16:25 README.txt
+Updating the program, a few seconds
+Finishing
+Your game is ready
+/Users/runner/work/_temp/a folder with spaces é/and a name long enough to overflow a command line of Windows/game android
+Executable=/Users/runner/work/_temp/a folder with spaces é/and a name long enough to overflow a command line of Windows/game macos/libgame_code.dylib
+Identifier=libgame_code.dylib
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=971 flags=0x20002(adhoc,linker-signed) hashes=27+0 location=embedded
+Signature=adhoc
+Info.plist=not bound
+TeamIdentifier=not set
+Sealed Resources=none
+Internal requirements=none
+libgame_code.dylib:
+	/Users/runner/work/_temp/a folder with spaces é/and a name long enough to overflow a command line of Windows/game macos/work/target/aarch64-apple-darwin/release/deps/libgame_code.dylib (compatibility version 1.0.0, current version 1.0.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1336.0.0)
+OpenFayth 0.1.0
+PLAY SDL2 loaded (/Users/runner/work/_temp/a folder with spaces é/and a name long enough to overflow a command line of Windows/game macos/libSDL2.dylib) video driver=cocoa window=640x512
+PLAY controller: none (keyboard only); joysticks=0
+ENGINE driver Metal Apple Paravirtual device |   | texture 16384 uniform 3758096384 alignment 256 blocks 31 targets 8 attributes 31 buffers 16 varyings 124
+display: Metal Apple Paravirtual device, 640x480, Bgra8Unorm; game code library loaded
+lib/arm64-v8a/libgame_code.so
+lib/arm64-v8a/libmain.so
+game handheld/ffx-play: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, for GNU/Linux 2.0.0, stripped
+game handheld/libgame_code.so: ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV), dynamically linked, stripped

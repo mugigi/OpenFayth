@@ -1,0 +1,150 @@
+-rw-r--r-- 1 runneradmin 197121      136 Jan  1 16:10 openfayth.ini
+Updating the program, a few seconds
+Finishing
+Your game is ready
+D:\a\_temp\a folder with spaces é\and a name long enough to overflow a command line of Windows\game windows
+Unpacking 0 %
+Unpacking 10 %
+Unpacking 20 %
+Unpacking 30 %
+Unpacking 40 %
+Unpacking 50 %
+Unpacking 60 %
+Unpacking 70 %
+Unpacking 80 %
+Unpacking 90 %
+Translating the game 0 %
+Compiling: 0 of 45 parts
+Compiling: 1 of 45 parts
+Compiling: 2 of 45 parts
+Compiling: 3 of 45 parts
+Compiling: 4 of 45 parts
+Compiling: 5 of 45 parts
+Compiling: 6 of 45 parts
+Compiling: 7 of 45 parts
+Compiling: 8 of 45 parts
+Compiling: 9 of 45 parts
+Compiling: 10 of 45 parts
+Compiling: 11 of 45 parts
+Compiling: 12 of 45 parts
+Compiling: 13 of 45 parts
+Compiling: 14 of 45 parts
+Compiling: 15 of 45 parts
+Compiling: 16 of 45 parts
+Compiling: 17 of 45 parts
+Compiling: 18 of 45 parts
+Compiling: 19 of 45 parts
+Compiling: 20 of 45 parts
+Compiling: 21 of 45 parts
+Compiling: 22 of 45 parts
+Compiling: 23 of 45 parts
+Compiling: 24 of 45 parts
+Compiling: 25 of 45 parts
+Compiling: 26 of 45 parts
+Compiling: 27 of 45 parts
+Compiling: 28 of 45 parts
+Compiling: 29 of 45 parts
+Compiling: 30 of 45 parts
+Compiling: 31 of 45 parts
+Compiling: 32 of 45 parts
+Compiling: 33 of 45 parts
+Compiling: 34 of 45 parts
+Compiling: 35 of 45 parts
+Compiling: 36 of 45 parts
+Compiling: 37 of 45 parts
+Compiling: 38 of 45 parts
+Compiling: 39 of 45 parts
+Compiling: 40 of 45 parts
+Compiling: 41 of 45 parts
+Compiling: 42 of 45 parts
+Compiling: 43 of 45 parts
+Compiling: 44 of 45 parts
+Compiling: 45 of 45 parts
+Finishing
+Your game is ready
+D:\a\_temp\a folder with spaces é\and a name long enough to overflow a command line of Windows\game handheld
+total 16906
+-rw-r--r-- 1 runneradmin 197121      523 Jan  1 16:10 README.txt
+-rw-r--r-- 1 runneradmin 197121 16994736 Jan  1 16:06 ffx-play
+-rw-r--r-- 1 runneradmin 197121       38 Jan  1 16:10 game-code.txt
+-rwxr-xr-x 1 runneradmin 197121     1555 Jan  1 16:10 launch.sh
+-rw-r--r-- 1 runneradmin 197121   299288 Jan  1 16:10 libgame_code.so
+drwxr-xr-x 1 runneradmin 197121        0 Jan  1 16:10 licences
+Updating the program, a few seconds
+Finishing
+Your game is ready
+D:\a\_temp\a folder with spaces é\and a name long enough to overflow a command line of Windows\game handheld
+Unpacking 0 %
+Unpacking 10 %
+Unpacking 20 %
+Unpacking 30 %
+Unpacking 40 %
+Unpacking 50 %
+Unpacking 60 %
+Unpacking 70 %
+Unpacking 80 %
+Unpacking 90 %
+Translating the game 0 %
+Compiling: 0 of 45 parts
+Compiling: 1 of 45 parts
+Compiling: 2 of 45 parts
+Compiling: 3 of 45 parts
+Compiling: 4 of 45 parts
+Compiling: 5 of 45 parts
+Compiling: 6 of 45 parts
+Compiling: 7 of 45 parts
+Compiling: 8 of 45 parts
+Compiling: 9 of 45 parts
+Compiling: 10 of 45 parts
+Compiling: 11 of 45 parts
+Compiling: 12 of 45 parts
+Compiling: 13 of 45 parts
+Compiling: 14 of 45 parts
+Compiling: 15 of 45 parts
+Compiling: 16 of 45 parts
+Compiling: 17 of 45 parts
+Compiling: 18 of 45 parts
+Compiling: 19 of 45 parts
+Compiling: 20 of 45 parts
+Compiling: 21 of 45 parts
+Compiling: 22 of 45 parts
+Compiling: 23 of 45 parts
+Compiling: 24 of 45 parts
+Compiling: 25 of 45 parts
+Compiling: 26 of 45 parts
+Compiling: 27 of 45 parts
+Compiling: 28 of 45 parts
+Compiling: 29 of 45 parts
+Compiling: 30 of 45 parts
+Compiling: 31 of 45 parts
+Compiling: 32 of 45 parts
+Compiling: 33 of 45 parts
+Compiling: 34 of 45 parts
+Compiling: 35 of 45 parts
+Compiling: 36 of 45 parts
+Compiling: 37 of 45 parts
+Compiling: 38 of 45 parts
+Compiling: 39 of 45 parts
+Compiling: 40 of 45 parts
+Compiling: 41 of 45 parts
+Compiling: 42 of 45 parts
+Compiling: 43 of 45 parts
+Compiling: 44 of 45 parts
+Compiling: 45 of 45 parts
+Finishing
+Your game is ready
+D:\a\_temp\a folder with spaces é\and a name long enough to overflow a command line of Windows\game android
+total 18050
+-rw-r--r-- 1 runneradmin 197121 18471787 Jan  1 16:11 OpenFayth.apk
+-rw-r--r-- 1 runneradmin 197121      771 Jan  1 16:11 README.txt
+-rw-r--r-- 1 runneradmin 197121       32 Jan  1 16:11 android-signing.key
+-rw-r--r-- 1 runneradmin 197121       37 Jan  1 16:11 game-code.txt
+drwxr-xr-x 1 runneradmin 197121        0 Jan  1 16:11 licences
+Updating the program, a few seconds
+Finishing
+Your game is ready
+D:\a\_temp\a folder with spaces é\and a name long enough to overflow a command line of Windows\game android
+lib/arm64-v8a/libgame_code.so
+lib/arm64-v8a/libmain.so
+game handheld/ffx-play: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, for GNU/Linux 2.0.0, stripped
+game handheld/libgame_code.so: ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV), dynamically linked, stripped

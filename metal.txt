@@ -1,0 +1,150 @@
+ Downloading crates ...
+  Downloaded gpu-alloc-types v0.3.1
+  Downloaded allocator-api2 v0.2.21
+  Downloaded serde_core v1.0.229
+  Downloaded proc-macro2 v1.0.107
+  Downloaded spirv v0.3.0+sdk-1.3.268.0
+  Downloaded bit-set v0.8.0
+  Downloaded heck v0.5.0
+  Downloaded gpu-descriptor-types v0.2.0
+  Downloaded block v0.1.6
+  Downloaded gpu-alloc v0.6.2
+  Downloaded rustversion v1.0.23
+  Downloaded thiserror-impl v2.0.21
+  Downloaded ordered-float v4.6.0
+  Downloaded gpu-descriptor v0.3.2
+  Downloaded hexf-parse v0.2.1
+  Downloaded strum v0.26.3
+  Downloaded arrayvec v0.7.8
+  Downloaded foldhash v0.1.5
+  Downloaded strum_macros v0.26.4
+  Downloaded thiserror v2.0.21
+  Downloaded core_maths v0.1.1
+  Downloaded malloc_buf v0.0.6
+  Downloaded unicode-xid v0.2.6
+  Downloaded bit-vec v0.8.0
+  Downloaded paste v1.0.15
+  Downloaded autocfg v1.5.1
+  Downloaded fontdue v0.9.5
+  Downloaded khronos-egl v6.0.0
+  Downloaded litrs v1.0.1
+  Downloaded objc v0.2.7
+  Downloaded termcolor v1.4.1
+  Downloaded twox-hash v2.1.5
+  Downloaded codespan-reporting v0.11.1
+  Downloaded crc32fast v1.5.5
+  Downloaded flate2 v1.1.11
+  Downloaded smallvec v1.16.5
+  Downloaded wgpu-types v24.0.0
+  Downloaded indexmap v2.14.2
+  Downloaded ruzstd v0.8.3
+  Downloaded wgpu-core v24.0.5
+  Downloaded glow v0.16.0
+  Downloaded hashbrown v0.17.1
+  Downloaded hashbrown v0.15.5
+  Downloaded ttf-parser v0.25.1
+  Downloaded unicode-width v0.1.14
+  Downloaded wgpu v24.0.5
+  Downloaded syn v3.0.10
+  Downloaded zlib-rs v0.6.8
+  Downloaded wgpu-hal v24.0.4
+  Downloaded ash v0.38.0+1.3.281
+  Downloaded naga v24.0.0
+  Downloaded libc v0.2.191
+  Downloaded metal v0.31.0
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling cfg_aliases v0.2.2
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.229
+   Compiling bitflags v1.3.2
+   Compiling simd-adler32 v0.3.10
+   Compiling crc32fast v1.5.5
+   Compiling adler2 v2.0.1
+   Compiling syn v3.0.10
+   Compiling miniz_oxide v0.9.1
+   Compiling bitflags v2.13.2
+   Compiling rustversion v1.0.23
+   Compiling flate2 v1.1.11
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling equivalent v1.0.3
+   Compiling syn v2.0.119
+   Compiling parking_lot_core v0.9.12
+   Compiling thiserror v2.0.21
+   Compiling core-foundation-sys v0.8.7
+   Compiling paste v1.0.15
+   Compiling heck v0.5.0
+   Compiling log v0.4.35
+   Compiling core-foundation v0.9.4
+   Compiling png v0.17.16
+   Compiling foreign-types-macros v0.2.4
+   Compiling thiserror-impl v2.0.21
+   Compiling malloc_buf v0.0.6
+   Compiling naga v24.0.0
+   Compiling strum_macros v0.26.4
+   Compiling hashbrown v0.17.1
+   Compiling scopeguard v1.2.0
+   Compiling smallvec v1.16.5
+   Compiling libm v0.2.16
+   Compiling termcolor v1.4.1
+   Compiling unicode-width v0.1.14
+   Compiling foreign-types-shared v0.3.1
+   Compiling bit-vec v0.8.0
+   Compiling foreign-types v0.5.0
+   Compiling codespan-reporting v0.11.1
+   Compiling bit-set v0.8.0
+   Compiling indexmap v2.14.2
+   Compiling strum v0.26.3
+   Compiling lock_api v0.4.14
+   Compiling objc v0.2.7
+   Compiling ffx-assets v0.1.0 (/Users/runner/work/OpenFayth/OpenFayth/crates/ffx-assets)
+   Compiling core-graphics-types v0.1.3
+   Compiling wgpu-hal v24.0.4
+   Compiling arrayvec v0.7.8
+   Compiling hexf-parse v0.2.1
+   Compiling rustc-hash v1.1.0
+   Compiling block v0.1.6
+   Compiling unicode-xid v0.2.6
+   Compiling metal v0.31.0
+   Compiling parking_lot v0.12.5
+   Compiling wgpu-types v24.0.0
+   Compiling wgpu-core v24.0.5
+   Compiling litrs v1.0.1
+   Compiling raw-window-handle v0.6.2
+   Compiling profiling v1.0.18
+   Compiling once_cell v1.21.4
+   Compiling document-features v0.2.12
+   Compiling core_maths v0.1.1
+   Compiling wgpu v24.0.5
+   Compiling foldhash v0.1.5
+   Compiling allocator-api2 v0.2.21
+   Compiling hashbrown v0.15.5
+   Compiling ttf-parser v0.25.1
+   Compiling png v0.18.1
+   Compiling static_assertions v1.1.0
+   Compiling twox-hash v2.1.5
+   Compiling ffx-packs v0.1.0 (/Users/runner/work/OpenFayth/OpenFayth/crates/ffx-packs)
+   Compiling fontdue v0.9.5
+   Compiling ffx-scenery v0.1.0 (/Users/runner/work/OpenFayth/OpenFayth/crates/ffx-scenery)
+   Compiling ffx-models v0.1.0 (/Users/runner/work/OpenFayth/OpenFayth/crates/ffx-models)
+   Compiling ffx-fmv v0.1.0 (/Users/runner/work/OpenFayth/OpenFayth/crates/ffx-fmv)
+   Compiling ffx-engine v0.1.0 (/Users/runner/work/OpenFayth/OpenFayth/crates/ffx-engine)
+    Finished `release` profile [optimized] target(s) in 1m 32s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (target/release/deps/ffx_engine-2f779e57a161f15f)
+
+running 2 tests
+test weather::trials::all_layers_self_create ... ENGINE driver Metal Apple Paravirtual device |   | texture 16384 uniform 3758096384 alignment 256 blocks 31 targets 8 attributes 31 buffers 16 varyings 124
+WEATHER driver Metal Apple Paravirtual device
+ok
+test weather::trials::occlusion_on_gpu ... ENGINE driver Metal Apple Paravirtual device |   | texture 16384 uniform 3758096384 alignment 256 blocks 31 targets 8 attributes 31 buffers 16 varyings 124
+WEATHER driver Metal Apple Paravirtual device
+WEATHER red [128, 64, 0, 64, 128]
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 177 filtered out; finished in 4.02s
+
