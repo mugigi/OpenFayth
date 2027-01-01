@@ -31,7 +31,7 @@ final class ImportJob extends Thread {
 
     private ImportJob(Context context, List<Uri> sources, boolean disc) {
         this.resolver = context.getApplicationContext().getContentResolver();
-        this.folder = context.getApplicationContext().getExternalFilesDir(null);
+        this.folder = Storage.folder(context.getApplicationContext());
         this.sources = sources;
         this.disc = disc;
     }
@@ -41,7 +41,7 @@ final class ImportJob extends Thread {
     }
 
     static void begin(Context context, List<Uri> sources, boolean disc) {
-        if (running()) return;
+        if (running() || Storage.folder(context) == null) return;
         current = new ImportJob(context, sources, disc);
         current.start();
     }

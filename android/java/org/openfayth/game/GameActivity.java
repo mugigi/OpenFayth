@@ -96,7 +96,9 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
     }
 
     private void setEnvironment() {
-        File files = getExternalFilesDir(null);
+        File files = Storage.folder(this);
+        // The card was just removed: the game then says that its disc image is missing.
+        if (files == null) files = getExternalFilesDir(null);
         try {
             String data = files.getAbsolutePath();
             // Relative paths used by the game (logs, shaders, snapshots) belong in the app folder, not "/".

@@ -75,7 +75,7 @@ public class SetupActivity extends Activity {
     protected void onResume() {
         super.onResume();
         show();
-        restartOnSavedState();
+        if (folder() != null) restartOnSavedState();
     }
 
     @Override
@@ -96,7 +96,7 @@ public class SetupActivity extends Activity {
     }
 
     private File folder() {
-        return getExternalFilesDir(null);
+        return Storage.folder(this);
     }
 
     private boolean hasDisc() {
@@ -180,7 +180,8 @@ public class SetupActivity extends Activity {
             ImportJob.current = null;
             toast(job.error != null ? job.error : "Copy finished.");
         }
-        if (filesScreen) showFiles();
+        if (folder() == null) showNoCard();
+        else if (filesScreen) showFiles();
         else if (hasDisc()) showHome();
         else showWelcome();
     }
@@ -192,8 +193,21 @@ public class SetupActivity extends Activity {
                 + "Final Fantasy X for PlayStation 2.", 16);
         text(page, "No game data comes with this app. The file is copied into the app's own folder "
                 + "(about 4.5 GB of free space needed).", 14);
+        if (Storage.sdCard(this) != null) check(page, "Keep the game and saves on the SD card", Storage.ON_SD, false);
         button(page, "Choose my disc image", () -> pick(PICK_DISC));
         button(page, "Settings", () -> openFiles());
+    }
+
+    /** The game was put on an SD card which is no longer there. */
+    private void showNoCard() {
+        LinearLayout page = page();
+        text(page, "OpenFayth", 30);
+        text(page, "The SD card holding your game is not available. Insert it, then try again.", 16);
+        button(page, "Try again", this::show);
+        button(page, "Use the internal storage instead", () -> {
+            settings.edit().putBoolean(Storage.ON_SD, false).apply();
+            show();
+        });
     }
 
     private void showHome() {
