@@ -1,7 +1,7 @@
 //! Words drawn inside the interface sheets (PAUSE, BRAVO, menu titles...), redrawn with the font chosen by the player.
 //! Each sheet is recognised by the hash of its bytes: an unknown sheet stays untouched.
 //! Over artwork a word keeps its original drawing, unless its `Kind` says how to redraw what lies under it.
-use crate::{map::Image, sharp_font::{self, SMOOTHNESS}};
+use crate::{button_style::{self, Place, Style}, map::Image, sharp_font::{self, SMOOTHNESS}};
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -612,8 +612,171 @@ pub fn image(sheet: &Sheet, pixels: &[u8], colors: &[[u8; 4]]) -> Image {
             }
         }
     }
-    if sheet.file == 420 { buttons(&mut rgba, l, &texel); }
+    if sheet.file == 420 {
+        match button_style::style() { Style::PlayStation => buttons(&mut rgba, l, &texel), style => pad_buttons(&mut rgba, l, &texel, style) }
+    }
     Image { width_value: lf as u32, height_value: (h * SMOOTHNESS) as u32, rgba, key_value: Default::default(), name_value: None }
+}
+
+/// The icon sheet with its words as they are on the disc, and the buttons of another controller: for the original font.
+pub fn image_buttons(pixels: &[u8], colors: &[[u8; 4]], [l, h]: [usize; 2]) -> Image {
+    let index = |n: usize| if colors.len() == 16 { (pixels[n / 2] >> (4 * (n & 1)) & 15) as usize } else { pixels[n] as usize };
+    let texel = |x: usize, y: usize| colors[index(y * l + x)];
+    let lf = l * SMOOTHNESS;
+    let mut rgba = Vec::with_capacity(lf * h * SMOOTHNESS * 4);
+    for v in 0..h * SMOOTHNESS {
+        for u in 0..lf { rgba.extend_from_slice(&texel(u / SMOOTHNESS, v / SMOOTHNESS)); }
+    }
+    pad_buttons(&mut rgba, l, &texel, button_style::style());
+    Image { width_value: lf as u32, height_value: (h * SMOOTHNESS) as u32, rgba, key_value: Default::default(), name_value: None }
+}
+
+/// Font of the controller buttons: M PLUS Rounded.
+const PAD_FONT: usize = 1;
+
+/// Writes `text` with capitals `cap` texels high, its ink centred on `(cx, cy)`. Sharp edges: no outline, no blur.
+fn label(rgba: &mut [u8], width: usize, (cx, cy): (f32, f32), cap: f32, squeeze: f32, text: &str, colour: [u8; 4]) {
+    const BODY: f32 = 200.0;
+    let font = sharp_font::font_value(PAD_FONT);
+    let (mut pen, mut points) = (0.0f32, Vec::new());
+    for (n, c) in text.chars().enumerate() {
+        // ZL and ZR: a smaller second letter on the same baseline.
+        let (m, t) = font.rasterize(c, if n == 1 && text.starts_with('Z') { BODY * 0.78 } else { BODY });
+        for (i, &v) in t.iter().enumerate().filter(|(_, v)| **v > 0) {
+            points.push((pen + m.xmin as f32 + (i % m.width) as f32, -(m.ymin as f32) - (m.height - i / m.width) as f32, v));
+        }
+        pen += m.advance_width;
+    }
+    if points.is_empty() { return; }
+    let b = points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0 + 1.0), b[3].max(p.1 + 1.0)]);
+    let scale = cap * SMOOTHNESS as f32 / (b[3] - b[1]);
+    let across = scale * squeeze;
+    let (x0, y0) = (cx * SMOOTHNESS as f32 - (b[2] - b[0]) * across / 2.0, cy * SMOOTHNESS as f32 - (b[3] - b[1]) * scale / 2.0);
+    let (fine, height) = (width * SMOOTHNESS, rgba.len() / 4 / (width * SMOOTHNESS));
+    let mut cover = std::collections::BTreeMap::<usize, f32>::new();
+    // A second pass a third of a texel to the right makes the strokes a little bolder.
+    for bold in [0.0, 0.33 * SMOOTHNESS as f32 * squeeze] {
+        let mut pass = std::collections::BTreeMap::<usize, f32>::new();
+        for &(x, y, v) in &points {
+            let (u0, v0) = (x0 + bold - 0.165 * SMOOTHNESS as f32 * squeeze + (x - b[0]) * across, y0 + (y - b[1]) * scale);
+            let (u1, v1) = (u0 + across, v0 + scale);
+            for py in v0 as usize..(v1.ceil() as usize).min(height) {
+                let dy = v1.min(py as f32 + 1.0) - v0.max(py as f32);
+                for px in u0 as usize..(u1.ceil() as usize).min(fine) {
+                    *pass.entry(py * fine + px).or_default() += dy * (u1.min(px as f32 + 1.0) - u0.max(px as f32)) * v as f32;
+                }
+            }
+        }
+        for (at, sum) in pass { let c = cover.entry(at).or_default(); *c = c.max(sum.min(255.0)); }
+    }
+    for (at, c) in cover {
+        let under: [u8; 4] = rgba[at * 4..at * 4 + 4].try_into().unwrap();
+        rgba[at * 4..at * 4 + 4].copy_from_slice(&blend(under, colour, c as u8));
+    }
+}
+
+/// The battle sheet (English disc), whose shoulder prompts are two pieces side by side: a letter and a digit.
+pub const PROMPT_SHEET: u64 = 0x6ba6393d32f435cb;
+/// Width of a whole prompt on screen, in game pixels: the letter, the gap and the digit.
+const PROMPT: f32 = 20.0;
+
+/// Cell of the battle sheet which receives the whole label of L1, L2, R1, R2: the digit "1" or "2" is replaced by one of these
+/// four cells (the two digits, and the two letters, which are no longer drawn).
+pub fn prompt_cell(right: bool, second: bool) -> [usize; 2] {
+    match (right, second) { (true, false) => [184, 224], (true, true) => [176, 224], (false, false) => [176, 240], (false, true) => [184, 240] }
+}
+
+/// Redraws those four cells with another controller's names. Each is 8 texels wide and stretched to `PROMPT` on screen.
+pub fn prompts(image: &mut Image, pixels: &[u8], colors: &[[u8; 4]], [l, h]: [usize; 2]) {
+    let style = button_style::style();
+    let index = |n: usize| if colors.len() == 16 { (pixels[n / 2] >> (4 * (n & 1)) & 15) as usize } else { pixels[n] as usize };
+    let texel = |x: usize, y: usize| colors[index(y * l + x)];
+    // The original font leaves the sheet at its size: enlarged here, with the same look.
+    if image.width_value as usize == l {
+        let mut rgba = Vec::with_capacity(l * h * 4 * SMOOTHNESS * SMOOTHNESS);
+        for v in 0..h * SMOOTHNESS { for u in 0..l * SMOOTHNESS { rgba.extend_from_slice(&texel(u / SMOOTHNESS, v / SMOOTHNESS)); } }
+        (image.rgba, image.width_value, image.height_value) = (rgba, (l * SMOOTHNESS) as u32, (h * SMOOTHNESS) as u32);
+    }
+    // Colour of the plate (the most frequent) and of the writing (the brightest), read from the digit "2".
+    let cell: Vec<[u8; 4]> = (224..240).flat_map(|y| (176..184).map(move |x| (x, y))).map(|(x, y)| texel(x, y)).collect();
+    let plate = *cell.iter().max_by_key(|c| cell.iter().filter(|d| d == c).count()).unwrap();
+    let ink = *cell.iter().max_by_key(|c| luma(**c) as u32 * c[3] as u32).unwrap();
+    let [l1, l2, r1, r2] = style.shoulders();
+    for (right, second, text) in [(false, false, l1), (false, true, l2), (true, false, r1), (true, true, r2)] {
+        let [x, y] = prompt_cell(right, second);
+        paint(&mut image.rgba, l, [x, y, 8, 16], &|_, _| Some(plate));
+        // The plate behind is centred 6 texels down the cell for the first buttons, and clear of the arrow under the second.
+        let cy = if second { 7.0 } else { 6.0 };
+        label(&mut image.rgba, l, (x as f32 + 4.0, y as f32 + cy), 8.4, 8.0 / PROMPT, text, ink);
+    }
+}
+
+/// Signed distance to a rectangle whose corners have their own radii: top left, top right, bottom right, bottom left.
+fn plate((u, v): (f32, f32), [x, y, l, h]: [f32; 4], radii: [f32; 4]) -> f32 {
+    let (du, dv) = (u - x - l / 2.0, v - y - h / 2.0);
+    let r = radii[match (du > 0.0, dv > 0.0) { (false, false) => 0, (true, false) => 1, (true, true) => 2, (false, true) => 3 }];
+    let (a, b) = (du.abs() - l / 2.0 + r, dv.abs() - h / 2.0 + r);
+    a.max(b).min(0.0) + a.max(0.0).hypot(b.max(0.0)) - r
+}
+
+/// Face, shoulder and system buttons of another controller, over the cells of the PlayStation ones. The arrows stay.
+fn pad_buttons(rgba: &mut [u8], width: usize, texel: &dyn Fn(usize, usize) -> [u8; 4], style: Style) {
+    let (fill, rim) = style.plate();
+    // The game dims a button through its palette: its opacity is kept.
+    let opacity = |[x, y, l, h]: [usize; 4]| (y..y + h).flat_map(|v| (x..x + l).map(move |u| (u, v))).map(|(u, v)| texel(u, v)[3]).max().unwrap_or(0);
+    let tone = |c: [u8; 3], a: u8| [c[0], c[1], c[2], a];
+    for (place, cx) in [Place::Top, Place::Bottom, Place::Right, Place::Left].into_iter().zip([9usize, 33, 57, 81]) {
+        let area = [cx - 9, 55, 19, 20];
+        let a = opacity(area);
+        paint(rgba, width, area, &|_, _| Some([0; 4]));
+        if a == 0 { continue; }
+        let x = cx as f32;
+        shape(rgba, width, area, tone(rim, a), &|u, v| (u - x).hypot(v - 64.8) - 9.0);
+        shape(rgba, width, area, tone(fill, a), &|u, v| (u - x).hypot(v - 64.8) - 8.0);
+        if matches!(style, Style::SwitchWhite | Style::SwitchDark) {
+            shape(rgba, width, area, tone(rim, a), &|u, v| ((u - x).hypot(v - 64.8) - 6.6).abs() - 0.35);
+        }
+        let cap = if matches!(style, Style::Xbox) { 8.6 } else { 7.6 };
+        // By eye: A and B look low, and B left, when centred by their box. One fine texel puts them right.
+        let (dx, dy) = match style.letter(place) { "A" => (0.0, -0.25), "B" => (0.25, -0.25), _ => (0.0, 0.0) };
+        label(rgba, width, (x + dx, 64.8 + dy), cap, 1.0, style.letter(place), tone(style.ink(Some(place)), a));
+    }
+    // L1, L2, R1, R2: the triggers are taller, and the outer top corner is round.
+    for (n, (x, text)) in [128usize, 152, 176, 200].into_iter().zip(style.shoulders()).enumerate() {
+        let cell = [x, 56, 21, 16];
+        let a = opacity(cell);
+        paint(rgba, width, cell, &|_, _| Some([0; 4]));
+        if a == 0 { continue; }
+        let (trigger, left) = (n % 2 == 1, n < 2);
+        let (y, h) = if trigger { (56.5, 15.0) } else { (58.0, 12.0) };
+        let outer = if trigger { 8.0 } else { 7.0 };
+        let radii = if left { [outer, 2.0, 1.0, 1.0] } else { [2.0, outer, 1.0, 1.0] };
+        let body = [x as f32 + 0.5, y, 20.0, h];
+        shape(rgba, width, cell, tone(rim, a), &|u, v| plate((u, v), body, radii));
+        shape(rgba, width, cell, tone(fill, a), &|u, v| plate((u, v), body, radii) + 0.9);
+        label(rgba, width, (x as f32 + 10.5, y + h / 2.0), 7.2, 1.0, text, tone(style.ink(None), a));
+    }
+    // Select, then Start.
+    for (n, cell) in [[1usize, 80, 41, 16], [48, 80, 42, 16]].into_iter().enumerate() {
+        let a = opacity(cell);
+        paint(rgba, width, cell, &|_, _| Some([0; 4]));
+        if a == 0 { continue; }
+        let (x, y) = (cell[0] as f32 + cell[2] as f32 / 2.0, 88.0);
+        shape(rgba, width, cell, tone(rim, a), &|u, v| (u - x).hypot(v - y) - 7.8);
+        shape(rgba, width, cell, tone(fill, a), &|u, v| (u - x).hypot(v - y) - 6.9);
+        let ink = tone(style.ink(None), a);
+        let line = |u: f32, v: f32, from: (f32, f32), to: (f32, f32)| segment((u, v), (x + from.0, y + from.1), (x + to.0, y + to.1));
+        match (style, n) {
+            // Menu: three bars. View: two windows.
+            (Style::Xbox, 1) => shape(rgba, width, cell, ink, &|u, v| [-2.6, 0.0, 2.6].into_iter().map(|d| line(u, v, (-3.2, d), (3.2, d))).fold(f32::MAX, f32::min) - 0.6),
+            (Style::Xbox, _) => shape(rgba, width, cell, ink, &|u, v| {
+                let window = |dx: f32, dy: f32| (plate((u, v), [x + dx, y + dy, 5.0, 4.4], [0.5; 4]) + 0.5).abs() - 0.5;
+                window(-3.8, -3.4).min(window(-1.2, -1.0))
+            }),
+            (_, 0) => shape(rgba, width, cell, ink, &|u, v| line(u, v, (-3.4, 0.0), (3.4, 0.0)) - 1.0),
+            _ => shape(rgba, width, cell, ink, &|u, v| line(u, v, (-3.4, 0.0), (3.4, 0.0)).min(line(u, v, (0.0, -3.4), (0.0, 3.4))) - 1.0),
+        }
+    }
 }
 
 /// Antialiased vector shape over the fine sheet: `distance` is in game texels, negative inside.

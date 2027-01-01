@@ -80,7 +80,7 @@ enum Line {
     State(usize),
     Pcsx2(PathBuf),
     /** Where the font applies. */ FontScope(usize), Resolution, Fsr, Format, Outlines, Shadows, ShadowsOnCharacters, ShadowsCharacters, ShadowsScenery, ShadowsForce, Textures, Pack, Smooth, Vsync, FullScreen, Measurement,
-    FontValue, Fps, MenuHint, Updates, /** Sound while the game is sped up. */ SpeedMusic, SpeedEffects,
+    FontValue, Fps, MenuHint, Updates, /** Sound while the game is sped up. */ SpeedMusic, SpeedEffects, ControllerButtons,
     /// General, music, sound effects, voices.
     Volume(usize),
     LanguageValue,
@@ -331,7 +331,7 @@ impl Menu {
                 l
             }
             Tab::Interface => {
-                let mut l = vec![TextLanguage, FontValue];
+                let mut l = vec![TextLanguage, ControllerButtons, FontValue];
                 if choice().font_value > 0 { l.push(Family(Group::Font)); }
                 l.extend([Fps, MenuHint, Updates]);
                 if !cfg!(target_os = "android") { l.push(SavesFolder); }
@@ -518,6 +518,7 @@ impl Menu {
             Line::Fsr => c.fsr ^= true,
             Line::Vsync => c.vsync ^= true,
             Line::Smooth => c.smooth_value = FRAME_RATES[notch(FRAME_RATES.iter().position(|&n| n == c.smooth_value).unwrap_or(0), FRAME_RATES.len())],
+            Line::ControllerButtons => c.buttons = notch(c.buttons as usize, ffx_engine::button_style::ALL.len()) as u8,
             Line::FontValue => c.font_value = notch(c.font_value as usize, sharp_font::count()) as u8,
             Line::FontScope(i) => c.font_scope[*i] ^= true,
             Line::MenuHint => c.menu_hint = !c.menu_hint,
@@ -765,6 +766,9 @@ impl Menu {
             Line::Measurement => (pick(["Mesurer la vitesse", "Measure speed", "Leistung messen", "Misura velocità", "Medir velocidad"]),
                 if self.measurement.is_empty() { pick(["Lancer", "Start", "Starten", "Avvia", "Iniciar"]).into() } else { self.measurement.clone() },
                 pick(["Moins d'une minute. Détail dans speed_test.txt.", "Under a minute. Details go to speed_test.txt.", "Unter einer Minute. Details in speed_test.txt.", "Meno di un minuto. Dettagli in speed_test.txt.", "Menos de un minuto. Detalles en speed_test.txt."]), false),
+            Line::ControllerButtons => (pick(["Boutons affichés", "Button pictures", "Tastensymbole", "Icone dei tasti", "Iconos de botones"]),
+                ["PlayStation", "Xbox", pick(["Switch blanc", "Switch white", "Switch weiß", "Switch bianco", "Switch blanco"]), pick(["Switch noir", "Switch dark", "Switch dunkel", "Switch scuro", "Switch oscuro"])][c.buttons as usize].into(),
+                pick(["Les images seulement : les boutons gardent leur place.", "Pictures only: the buttons keep their places.", "Nur die Bilder: die Tasten bleiben, wo sie sind.", "Solo le immagini: i tasti restano al loro posto.", "Solo las imágenes: los botones no cambian de sitio."]), true),
             Line::FontValue => (pick(["Police du texte", "Text font", "Schriftart", "Carattere del testo", "Fuente del texto"]),
                 if c.font_value == 0 { pick(["Origine", "Original", "Original", "Originale", "Original"]) } else if c.font_value as usize == sharp_font::PLAYER { pick(["La vôtre", "Your own", "Eigene", "La tua", "La tuya"]) } else { NAMES[c.font_value as usize] }.into(),
                 pick(["Remplace les lettres d'origine par une police nette. La vôtre : fichier font.ttf à côté de settings.txt.", "Replaces the original letters with a sharp font. Your own: a font.ttf file next to settings.txt.", "Ersetzt die Originalschrift durch eine scharfe. Eigene: Datei font.ttf neben settings.txt.", "Sostituisce le lettere originali. La tua: un file font.ttf accanto a settings.txt.", "Cambia las letras originales. La tuya: un archivo font.ttf junto a settings.txt."]), true),

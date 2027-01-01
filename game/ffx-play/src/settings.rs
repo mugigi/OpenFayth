@@ -1,13 +1,13 @@
 //! Player choices, changed during play from the menu (`menu.rs`) and kept in `settings.txt`.
 use ffx_assets::language_pack::{self, Language};
 use crate::{launcher::font, ui_text::{self, pick}};
-use ffx_engine::{map::Image, sharp_font::{self, NAMES}};
+use ffx_engine::{button_style, map::Image, sharp_font::{self, NAMES}};
 use ps2_rt::{frame_pacing::SPEED, frontend::{BTN_BOTTOM, BTN_SQUARE, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_L2, BTN_L3, BTN_R1, BTN_R2, BTN_R3, BTN_ROUND, BTN_SELECT, BTN_START, BTN_TRIANGLE}};
 use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, Mutex};
 
 /// Player choices. `aniso`: 1 = original filter.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Choice { /** Buttons of each action of `SHORTCUTS`; 0: none. */ pub shortcuts: [u16; SHORTCUTS.len()], /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub smooth: bool, /** The window opens full screen, as the player left it. */ pub full_screen: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Every picture waits for the screen, whatever the rate. */ pub vsync: bool, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods, /** Last version whose news were shown: see `news`. */ pub seen: u32 }
+pub struct Choice { /** Buttons of each action of `SHORTCUTS`; 0: none. */ pub shortcuts: [u16; SHORTCUTS.len()], /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub smooth: bool, /** The window opens full screen, as the player left it. */ pub full_screen: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Every picture waits for the screen, whatever the rate. */ pub vsync: bool, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods, /** Last version whose news were shown: see `news`. */ pub seen: u32, /** Controller shown by the button pictures: `button_style::ALL`. */ pub buttons: u8 }
 
 /// Everything the player may put on buttons of their choice: names in the settings file, in the order of `menu::shortcut_line`.
 pub const SHORTCUTS: [&str; 42] = ["quick_save", "quick_load", "full_screen", "resolution", "widescreen", "frame_rate", "fps_counter", "fsr", "antialias", "anisotropy", "hd_textures",
@@ -156,6 +156,7 @@ impl Choice {
                 k if VOLUMES.contains(&k) => c.volumes[VOLUMES.iter().position(|n| *n == k).unwrap()] = v.min(100) as u8,
                 "japanese_voices" => c.japanese_value = v != 0,
                 "language" => c.language = v.min(5) as u8,
+                "button_style" => c.buttons = (v as usize).min(button_style::ALL.len() - 1) as u8,
                 "mod_encounters" => c.mods.encounters = Mods::ENCOUNTERS.into_iter().find(|&n| n as u32 == v).unwrap_or(100),
                 "mod_sensor" => c.mods.sensor = v != 0,
                 "mod_detailed" => c.mods.detailed = v != 0,
@@ -195,7 +196,7 @@ impl Choice {
             + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_detailed={}\nmod_skip={}\nmod_speed={}\nmod_speed_music={}\nmod_speed_cut={}\nmod_buttons={}\nmod_damage={}\nmod_defense={}\nmod_ap={}\nmod_enemies={}\nmod_enemy_hp={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.detailed as u8, m.skip_value as u8, m.speed, m.fast_music as u8, m.fast_cut as u8, m.buttons_value, m.damage, m.defense, m.ap, m.enemies, m.enemy_hp)
             + &std::iter::zip(SHORTCUTS, self.shortcuts).filter(|s| s.1 != 0).map(|(n, b)| format!("shortcut_{n}={b}\n")).collect::<String>()
             + &format!("news_seen={}\ncheat_gil={}\nmod_text_speed={}\n", self.seen, m.gil, m.text_speed) + &std::iter::zip(Mods::CHEATS, m.cheats).map(|(n, v)| format!("{n}={}\n", v as u8)).collect::<String>()
-            + &format!("font_subtitles={}\nfont_menus={}\nfont_icons={}\n", self.font_scope[0] as u8, self.font_scope[1] as u8, self.font_scope[2] as u8)
+            + &format!("font_subtitles={}\nfont_menus={}\nfont_icons={}\nbutton_style={}\n", self.font_scope[0] as u8, self.font_scope[1] as u8, self.font_scope[2] as u8, self.buttons)
     }
 }
 
@@ -215,7 +216,7 @@ pub fn languages() -> &'static (Option<Language>, Vec<Language>) {
 pub fn choice() -> Choice {
     *CHOICE.lock().unwrap().get_or_insert_with(|| {
         sharp_font::load_player(&font_folder());
-        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, vsync: false, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 };
+        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, vsync: false, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0, buttons: 0 };
         let c = { crate::earlier::carry_over(&file_value(), &crate::save_states::folder()); std::fs::read_to_string(file_value()) }.map_or(Choice { seen: crate::news::CURRENT, ..depart }, |t| Choice::read_data(&t, depart));
         apply(&c);
         c
@@ -224,6 +225,7 @@ pub fn choice() -> Choice {
 
 /// Passes on the choices that act outside the drawing of the picture.
 fn apply(c: &Choice) {
+    button_style::rule(c.buttons as usize);
     sharp_font::rule(c.font_value as usize);
     sharp_font::scope(c.font_scope[0], c.font_scope[1], c.font_scope[2]);
     crate::live_language::want(c.language);
@@ -449,8 +451,8 @@ mod tests {
 
     #[test]
     fn choice_guards_and_reread() {
-        let d = Choice { lines_value: 416, wide_value: false, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, vsync: false, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 };
-        let c = Choice { lines_value: 1080, wide_value: true, smooth: true, full_screen: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], shortcuts: [0; SHORTCUTS.len()], smooth_value: 144, vsync: true, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, enemy_hp: 500, detailed: true, skip_value: true, speed: 200, fast_music: false, fast_cut: true, buttons_value: BTN_L3, text_speed: 25, gil: 300, cheats: [true, false, true, false, false, true, true, true, true] }, seen: 10303 };
+        let d = Choice { lines_value: 416, wide_value: false, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, vsync: false, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0, buttons: 0 };
+        let c = Choice { lines_value: 1080, wide_value: true, smooth: true, full_screen: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], shortcuts: [0; SHORTCUTS.len()], smooth_value: 144, vsync: true, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, enemy_hp: 500, detailed: true, skip_value: true, speed: 200, fast_music: false, fast_cut: true, buttons_value: BTN_L3, text_speed: 25, gil: 300, cheats: [true, false, true, false, false, true, true, true, true] }, seen: 10303, buttons: 3 };
         assert_eq!(Choice::read_data(&c.text_value(), d), c);
         // Damaged file: bounds respected, the rest ignored.
         assert_eq!(Choice::read_data("resolution=99999\nanisotropy=5\nwidescreen=oui\n???", d), Choice { lines_value: 4320, aniso: 4, ..d });
@@ -517,7 +519,7 @@ mod tests {
         assert_eq!([9010, 9020].map(|t| k.turn(0, at(t))), [(0, false); 2]);
     }
 
-    fn plain() -> Choice { Choice { lines_value: 416, wide_value: false, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, vsync: false, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0 } }
+    fn plain() -> Choice { Choice { lines_value: 416, wide_value: false, smooth: false, full_screen: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], shortcuts: [0; SHORTCUTS.len()], smooth_value: 0, vsync: false, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, seen: 0, buttons: 0 } }
 
     #[test]
     fn combination_speed() {

@@ -114,6 +114,8 @@ struct Case {
     view_value: u64,
     atlas: Option<usize>,
     wait_value: Option<Image>,
+    /// The sheet holds the shoulder prompts of another controller.
+    prompts: bool,
 }
 
 /// Name of a whole menu sheet in the player's pack, if it has it.
@@ -122,6 +124,32 @@ fn sheet_name(pack: &ffx_packs::Pack, pixels: &[u8], [w, h]: [usize; 2], four_bi
     let indices = if four_bits { unpacked = pixels.iter().flat_map(|b| [b & 15, b >> 4]).collect(); &unpacked[..] } else { pixels };
     let psm = if four_bits { ffx_packs::PSM_T4 } else { ffx_packs::PSM_T8 };
     pack.find_value(&ffx_packs::Texture { psm, width_value: w, height_value: h, indices, palette }, &[[0, 0, w, h]]).map(|n| n.0)
+}
+
+fn prompt_sheet(pixels: &[u8], size: [usize; 2]) -> bool {
+    size == [256, 256] && crate::crisp_words::hash(pixels) == crate::crisp_words::PROMPT_SHEET
+}
+
+/// A shoulder prompt is a letter piece followed by a digit piece: the digit one takes the room of both and shows the
+/// whole name, the letter one is flattened to nothing.
+fn join_prompts(elements: &mut [ElementInterface], prompts: impl Fn(usize) -> bool) {
+    // Left and top of a piece in the 256x256 sheet.
+    let cell = |e: &ElementInterface| [(e.uv[0].min(e.uv[2]) * 256.0).round() as usize, (e.uv[1].min(e.uv[3]) * 256.0).round() as usize];
+    for i in 0..elements.len() {
+        let digit = elements[i];
+        if !prompts(digit.atlas) { continue; }
+        let second = match cell(&digit) { [176, 224] => true, [184, 224] => false, _ => continue };
+        let [x, y] = digit.corners[0];
+        let Some(j) = elements.iter().position(|e| e.atlas == digit.atlas && matches!(cell(e), [176 | 184, 240])
+            && (e.corners[0][1] - y).abs() < 1.0 && (4.0..=20.0).contains(&(x - e.corners[0][0]))) else { continue };
+        let right = cell(&elements[j])[0] == 184;
+        let left = elements[j].corners[0][0];
+        elements[j].corners = [elements[j].corners[0]; 4];
+        let [u, v] = crate::crisp_words::prompt_cell(right, second);
+        let e = &mut elements[i];
+        (e.corners[0][0], e.corners[2][0]) = (left, left);
+        e.uv = [u as f32 / 256.0, v as f32 / 256.0, (u + 8) as f32 / 256.0, (v + 16) as f32 / 256.0];
+    }
 }
 
 /// Menu images already decoded. `index_value` uses the RAM only (game thread), `send_value` the GPU only.
@@ -144,7 +172,7 @@ impl Textures {
         let n_case = match self.index.get(&key_value) {
             Some(&n) => n,
             None => {
-                self.cases.push(Case { key_value, fingerprint: 0, size_value: (0, 0), view_value: u64::MAX, atlas: None, wait_value: None });
+                self.cases.push(Case { key_value, fingerprint: 0, size_value: (0, 0), view_value: u64::MAX, atlas: None, wait_value: None, prompts: false });
                 self.index.insert(key_value, self.cases.len() - 1);
                 self.cases.len() - 1
             }
@@ -183,6 +211,10 @@ impl Textures {
             // Sheets that carry words (see `crisp_words`).
             let words = crate::sharp_font::icons() && matches!(c.key_value.source, Source::Menus | Source::Battle | Source::Icons | Source::Chains);
             let e = if sharp || words { blend_value(e, crate::sharp_font::choice() as u64) } else { e };
+            // The icon sheet also holds the controller buttons.
+            let style = crate::button_style::style();
+            let pad = style != crate::button_style::Style::PlayStation && matches!(c.key_value.source, Source::Menus | Source::Battle | Source::Icons | Source::Chains);
+            let e = if pad { blend_value(e, 0x100 + style as u64) } else { e };
             // Turning a texture pack on or off rebuilds the sheet, with or without its pack name.
             let pack = ffx_packs::active_value();
             let e = pack.as_ref().map_or(e, |p| blend_value(e, std::sync::Arc::as_ptr(p) as usize as u64));
@@ -195,7 +227,14 @@ impl Textures {
                     return Some((n_case + 1, [l as f32, h as f32]));
                 }
                 if let Some(sheet) = if words { crate::crisp_words::find(pixels).filter(|s| s.size == [l, h]) } else { None } {
-                    c.wait_value = Some(crate::crisp_words::image(sheet, pixels, &colors));
+                    let mut image = crate::crisp_words::image(sheet, pixels, &colors);
+                    c.prompts = pad && prompt_sheet(pixels, [l, h]);
+                    if c.prompts { crate::crisp_words::prompts(&mut image, pixels, &colors, [l, h]); }
+                    c.wait_value = Some(image);
+                    return Some((n_case + 1, [l as f32, h as f32]));
+                }
+                if pad && crate::crisp_words::find(pixels).is_some_and(|s| s.file == 420 && s.size == [l, h]) {
+                    c.wait_value = Some(crate::crisp_words::image_buttons(pixels, &colors, [l, h]));
                     return Some((n_case + 1, [l as f32, h as f32]));
                 }
                 let mut rgba = Vec::with_capacity(l * h * 4);
@@ -209,7 +248,10 @@ impl Textures {
                     }
                 }
                 let name_value = pack.as_ref().and_then(|p| sheet_name(p, pixels, [l, h], four, &colors));
-                c.wait_value = Some(Image { width_value: l as u32, height_value: h as u32, rgba, key_value: Default::default(), name_value });
+                let mut image = Image { width_value: l as u32, height_value: h as u32, rgba, key_value: Default::default(), name_value };
+                c.prompts = pad && prompt_sheet(pixels, [l, h]);
+                if c.prompts { crate::crisp_words::prompts(&mut image, pixels, &colors, [l, h]); }
+                c.wait_value = Some(image);
             }
         }
         (c.size_value.0 != 0).then(|| (n_case + 1, [c.size_value.0 as f32, c.size_value.1 as f32]))
@@ -228,8 +270,29 @@ impl Textures {
         for c in &mut self.cases {
             if let Some(image) = c.wait_value.take() { c.atlas = Some(place(c.atlas, image)); }
         }
+        join_prompts(elements, |atlas| atlas > 0 && self.cases[atlas - 1].prompts);
         for e in elements {
             if e.atlas > 0 { e.atlas = self.cases[e.atlas - 1].atlas.unwrap_or(0); }
         }
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::*;
+
+    #[test]
+    fn letter_and_digit_become_one_piece() {
+        let piece = |x: f32, u: f32, v: f32| {
+            let mut e = ElementInterface::flat_area([x, 220.0, x + 8.0, 236.0], [[128; 4]; 4]);
+            (e.atlas, e.uv) = (1, [u / 256.0, v / 256.0, (u + 8.0) / 256.0, (v + 16.0) / 256.0]);
+            e
+        };
+        // "R" then "2".
+        let mut f = [piece(469.0, 184.0, 240.0), piece(481.0, 176.0, 224.0)];
+        join_prompts(&mut f, |_| true);
+        assert_eq!(f[0].corners, [[469.0, 220.0]; 4]);
+        assert_eq!([f[1].corners[0][0], f[1].corners[1][0], f[1].corners[2][0]], [469.0, 489.0, 469.0]);
+        assert_eq!(f[1].uv[0], 176.0 / 256.0);
     }
 }

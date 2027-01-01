@@ -13,6 +13,7 @@
 //! `bitstream-vera` licence, full text in `LICENSE-DejaVu.txt`).
 //! Rasterisation: crate `fontdue` 0.9.5 (MIT/Apache), linear coverage 0..255.
 
+use ffx_engine::button_style::{self, Place, Style};
 use std::sync::OnceLock;
 
 use fontdue::Font;
@@ -99,10 +100,15 @@ pub enum Button { Cross, Circle, Square, Triangle, /** Up and down of the direct
 
 pub fn button(c: char) -> Option<Button> {
     use Button::*;
+    let style = button_style::style();
+    let pad = style != Style::PlayStation;
+    let [l1, l2, r1, r2] = style.shoulders();
     Some(match c {
         '\u{e001}' => Cross, '\u{e002}' => Circle, '\u{e003}' => Square, '\u{e004}' => Triangle, '\u{e00d}' => UpDown,
-        '\u{e005}' => Label("L1"), '\u{e006}' => Label("R1"), '\u{e007}' => Label("L2"), '\u{e008}' => Label("R2"), '\u{e009}' => Label("L3"), '\u{e00a}' => Label("R3"),
-        '\u{e00b}' => Label("START"), '\u{e00c}' => Label("SELECT"), '\u{e00e}' => Label("F2"),
+        '\u{e005}' => Label(l1), '\u{e006}' => Label(r1), '\u{e007}' => Label(l2), '\u{e008}' => Label(r2),
+        '\u{e009}' => Label(if pad { "LS" } else { "L3" }), '\u{e00a}' => Label(if pad { "RS" } else { "R3" }),
+        '\u{e00b}' => Label(match style { Style::PlayStation => "START", Style::Xbox => "MENU", _ => "+" }),
+        '\u{e00c}' => Label(match style { Style::PlayStation => "SELECT", Style::Xbox => "VIEW", _ => "−" }), '\u{e00e}' => Label("F2"),
         _ => return None,
     })
 }
@@ -121,8 +127,10 @@ fn segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 
 /// Draws a button in the line of text: a dark disc or plate, and the symbol in the colour everyone knows.
 fn draw_button(buf: &mut [u8], w: usize, h: usize, x: f32, base: f32, b: Button, pixels: f32) {
-    const PLATE: [u8; 4] = [38, 44, 60, 255];
-    const RIM: [u8; 4] = [128, 142, 172, 255];
+    let style = button_style::style();
+    let opaque = |[r, g, b]: [u8; 3]| [r, g, b, 255];
+    let (fill, rim) = style.plate();
+    let (plate_colour, rim_colour) = (opaque(fill), opaque(rim));
     let width = button_width(b, pixels);
     let (cx, cy) = (x + width / 2.0, base - pixels * 0.36);
     let r = pixels * 0.6;
@@ -138,15 +146,21 @@ fn draw_button(buf: &mut [u8], w: usize, h: usize, x: f32, base: f32, b: Button,
     if let Button::Label(t) = b {
         let half = [width / 2.0 - pixels * 0.08, r * 0.82];
         let plate = |u: f32, v: f32| distance_rounded(u, v, 0.0, 0.0, half[0], half[1], pixels * 0.24);
-        paint(PLATE, &plate);
-        paint(RIM, &|u, v| (plate(u, v) + line * 0.6).abs() - line * 0.6);
+        paint(plate_colour, &plate);
+        paint(rim_colour, &|u, v| (plate(u, v) + line * 0.6).abs() - line * 0.6);
         let size = pixels * LABEL;
-        trace_text(buf, w, h, cx - text_width(t, size, true) / 2.0, cy + size * 0.36, t, [236, 241, 250, 255], size, true);
+        trace_text(buf, w, h, cx - text_width(t, size, true) / 2.0, cy + size * 0.36, t, opaque(style.ink(None)), size, true);
         return;
     }
-    paint(PLATE, &|u, v| u.hypot(v) - r);
-    paint(RIM, &|u, v| (u.hypot(v) - r + line * 0.6).abs() - line * 0.6);
+    paint(plate_colour, &|u, v| u.hypot(v) - r);
+    paint(rim_colour, &|u, v| (u.hypot(v) - r + line * 0.6).abs() - line * 0.6);
     let s = r * 0.5;
+    let place = match b { Button::Cross => Some(Place::Bottom), Button::Circle => Some(Place::Right), Button::Square => Some(Place::Left), Button::Triangle => Some(Place::Top), _ => None };
+    if let (Some(place), true) = (place, style != Style::PlayStation) {
+        let (letter, size) = (style.letter(place), pixels * 0.78);
+        trace_text(buf, w, h, cx - text_width(letter, size, true) / 2.0, cy + size * 0.36, letter, opaque(style.ink(Some(place))), size, true);
+        return;
+    }
     let closed = |p: [f32; 2], q: &[[f32; 2]]| (0..q.len()).map(|i| segment(p, q[i], q[(i + 1) % q.len()])).fold(f32::MAX, f32::min);
     match b {
         Button::Cross => paint([134, 172, 255, 255], &|u, v| segment([u, v], [-s, -s], [s, s]).min(segment([u, v], [s, -s], [-s, s])) - line),
@@ -155,7 +169,7 @@ fn draw_button(buf: &mut [u8], w: usize, h: usize, x: f32, base: f32, b: Button,
         Button::Triangle => paint([88, 224, 176, 255], &|u, v| closed([u, v], &[[0.0, -s * 1.25], [s * 1.15, s * 0.75], [-s * 1.15, s * 0.75]]) - line),
         _ => for d in [-1.0f32, 1.0] {
             // Two filled arrow heads.
-            paint([236, 241, 250, 255], &|u, v| { let v = v * d; (s * 0.25 - v).max((v - s * 1.15) * 0.75 + u.abs() * 0.75) });
+            paint(opaque(style.ink(None)), &|u, v| { let v = v * d; (s * 0.25 - v).max((v - s * 1.15) * 0.75 + u.abs() * 0.75) });
         },
     }
 }

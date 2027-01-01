@@ -42,6 +42,7 @@ pub mod refraction;
 pub mod spells;
 pub mod sharp_font;
 pub mod crisp_words;
+pub mod button_style;
 pub mod sphere_grid;
 pub mod module_flashes;
 pub mod compose;
