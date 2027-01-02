@@ -84,6 +84,12 @@ fn uv_reflection(o: vec2<f32>) -> vec2<f32> {
 @fragment fn fragment(s: Output) -> @location(0) vec4<f32> { return tint(s, textureSample(image, filter_v, s.uv), 1.0); }
 @fragment fn fragment_mist(s: Output) -> @location(0) vec4<f32> { return tint(s, textureSample(image, filter_v, s.uv), s.mist); }
 
+// Cut-out pictures drawn without blending (crystals, roots): texels that are hardly there would show at full strength, as a dotted rim.
+// Only the picture counts: some faces have a faint colour and are drawn in full all the same.
+const FAINT: f32 = 0.05;
+@fragment fn fragment_cut(s: Output) -> @location(0) vec4<f32> { let t = textureSample(image, filter_v, s.uv); if (t.a < FAINT) { discard; } return tint(s, t, 1.0); }
+@fragment fn fragment_cut_mist(s: Output) -> @location(0) vec4<f32> { let t = textureSample(image, filter_v, s.uv); if (t.a < FAINT) { discard; } return tint(s, t, s.mist); }
+
 // Full scenery: no transparent texel and no face outside the volume. Without `discard`, the GPU eliminates hidden pixels in advance.
 @fragment fn fragment_full(s: Output) -> @location(0) vec4<f32> { return mixed(s, textureSample(image, filter_v, s.uv), 1.0); }
 @fragment fn fragment_full_mist(s: Output) -> @location(0) vec4<f32> { return mixed(s, textureSample(image, filter_v, s.uv), s.mist); }

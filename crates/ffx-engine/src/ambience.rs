@@ -783,7 +783,9 @@ fn tube(device: &wgpu::Device, code: &wgpu::ShaderModule, plan: &wgpu::PipelineL
         depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: mel == Blend::Opaque || write_z,
             depth_compare: wgpu::CompareFunction::GreaterEqual, stencil: Default::default(), bias: Default::default() }),
         multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState { module: code, entry_point: Some(match (mist, full_value) { (true, false) => "fragment_mist", (false, false) => "fragment", (true, true) => "fragment_full_mist", (false, true) => "fragment_full" }), compilation_options: Default::default(),
+        fragment: Some(wgpu::FragmentState { module: code, entry_point: Some(match (mist, full_value) {
+                (true, false) if mel == Blend::Opaque => "fragment_cut_mist", (false, false) if mel == Blend::Opaque => "fragment_cut",
+                (true, false) => "fragment_mist", (false, false) => "fragment", (true, true) => "fragment_full_mist", (false, true) => "fragment_full" }), compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend, write_mask: wgpu::ColorWrites::ALL })] }),
         multiview: None, cache: None,
     })
